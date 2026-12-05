@@ -24,7 +24,8 @@ import java.util.Set;
 /**
  * Classifies algorithm names by request type, and library classes by simple name. Named entries
  * come from {@code pqc-catalog.tsv}: the JDK sections are generated from the JDK provider registry,
- * the JOSE, library-class and Google Tink sections are written by hand from the libraries' jars.
+ * the JOSE, library-class, Google Tink, Apache SSHD and Bouncy Castle OpenPGP sections are written
+ * by hand from the libraries' jars.
  * Symmetric and post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
  * families need no entry. A name that is neither is unclassified, which
  * {@code PqcCatalogCompletenessTest} turns into a build failure for every name the running JDK

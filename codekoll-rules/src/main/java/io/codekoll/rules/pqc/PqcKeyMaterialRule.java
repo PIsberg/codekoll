@@ -23,8 +23,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * CK-PQC-KEY-MATERIAL: quantum-vulnerable keys and parameters (RSA, EC, DSA, DH, XDH, EdDSA): key
  * factories and generators, key and parameter specifications, casts and type tests to
- * algorithm-specific key types, and Bouncy Castle and Nimbus key generators. INFO, because the key's
- * use is decided elsewhere and those sites carry the warnings.
+ * algorithm-specific key types, Bouncy Castle and Nimbus key generators, and Bouncy Castle OpenPGP
+ * keys that both sign and encrypt. INFO, because the key's use is decided elsewhere and those sites
+ * carry the warnings; an OpenPGP key with a single use goes to the rule for that use instead.
  */
 public final class PqcKeyMaterialRule extends AbstractRule {
 
@@ -59,7 +60,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable key pair, key factory, key specification, key type or algorithm "
-        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA)";
+        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA), and Bouncy Castle OpenPGP keys that both sign and "
+        + "encrypt";
   }
 
   @Override
@@ -76,7 +78,9 @@ public final class PqcKeyMaterialRule extends AbstractRule {
   public String fix() {
     return "Generate ML-KEM keys for key establishment, hybrid with the classical key while peers "
         + "migrate, and ML-DSA keys for signatures. Both are built into Java 24 and later, JDK 17.0.21.1 "
-        + "and 21.0.13.1 also provide them by name, and elsewhere Bouncy Castle PQC does.";
+        + "and 21.0.13.1 also provide them by name, and elsewhere Bouncy Castle PQC does. For OpenPGP keys, "
+        + "Bouncy Castle 1.87 generates an ML-DSA-65 and Ed25519 key with an ML-KEM-768 and X25519 "
+        + "subkey (OpenPGPKeyGenerator.mlDsa65Ed25519MlKem768X25519Key).";
   }
 
   @Override
@@ -137,13 +141,16 @@ public final class PqcKeyMaterialRule extends AbstractRule {
         TreePath path = getCurrentPath();
         PqcSites.match(path, ctx)
             .filter(request -> !request.vulnerable().isEmpty())
+            .filter(request -> request.type() != RequestType.OPENPGP || request.role() == Role.KEY_MATERIAL)
             .filter(request -> FACTORIES.contains(request.type())
-                || DESCRIPTIONS.contains(request.type())
+                // An OpenPGP key pair usually wraps a key a JCA generator in the method made.
+                || (DESCRIPTIONS.contains(request.type()) || request.type() == RequestType.OPENPGP)
                     && !PqcSites.enclosingMethodContains(path, ctx,
                         other -> FACTORIES.contains(other.type())
                             && !Collections.disjoint(other.keyFamilies(), request.keyFamilies())))
-            .ifPresent(request -> ctx.report(node,
-                PqcGuidance.keyMaterial(request.vulnerableNames(), request.role(), builtIn(ctx))));
+            .ifPresent(request -> ctx.report(node, request.type() == RequestType.OPENPGP
+                ? PqcGuidance.openPgp(request.vulnerableNames(), Role.KEY_MATERIAL)
+                : PqcGuidance.keyMaterial(request.vulnerableNames(), request.role(), builtIn(ctx))));
       }
     };
   }

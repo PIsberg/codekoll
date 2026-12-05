@@ -89,6 +89,7 @@ final class PqcGuidance {
           + " as fallback, or keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both. SSHD runs "
           + "both through Bouncy Castle, which must be on the classpath: without it SSHD drops them from "
           + "its defaults without a word.";
+      case OPENPGP -> openPgp(names, Role.KEY_ESTABLISHMENT);
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
           + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same." + kemNote;
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
@@ -130,6 +131,30 @@ final class PqcGuidance {
         + "later. Move " + postQuantum + " to the front and keep " + written + " as fallback.";
   }
 
+  /** Advice for a quantum-vulnerable OpenPGP algorithm choice, by its role. */
+  static String openPgp(List<String> names, Role role) {
+    String written = String.join(", ", names);
+    String support = " Bouncy Castle generates the post-quantum algorithms only for version 6 keys (it "
+        + "cites RFC 9980, 3.5); only generateMLKEM768X25519KeyPair() may also add a subkey to a version 4 "
+        + "key. Correspondents' OpenPGP software must support these algorithms before they can read or "
+        + "verify what you produce.";
+    return switch (role) {
+      case KEY_ESTABLISHMENT -> written + " OpenPGP encryption is quantum-vulnerable: messages encrypted "
+          + "today can be decrypted later. Bouncy Castle 1.87 offers ML-KEM-768 with X25519 "
+          + "(PublicKeyAlgorithmTags.MLKEM768_X25519): generate a key with "
+          + "OpenPGPKeyGenerator.mlDsa65Ed25519MlKem768X25519Key(...), or an encryption subkey with "
+          + "PGPKeyPairGenerator.generateMLKEM768X25519KeyPair()." + support;
+      case SIGNATURE -> written + " OpenPGP signatures are quantum-vulnerable: a future quantum computer "
+          + "can forge them. Bouncy Castle 1.87 signs with ML-DSA-65 and Ed25519 together "
+          + "(PublicKeyAlgorithmTags.MLDSA65_Ed25519, PGPKeyPairGenerator.generateMLDSA65Ed25519KeyPair()) "
+          + "and with SLH-DSA." + support;
+      default -> written + " OpenPGP keys are quantum-vulnerable (used for signatures and encryption). "
+          + "Plan their replacement: Bouncy Castle 1.87 generates an ML-DSA-65 and Ed25519 signing key "
+          + "with an ML-KEM-768 and X25519 encryption subkey through "
+          + "OpenPGPKeyGenerator.mlDsa65Ed25519MlKem768X25519Key(...)." + support;
+    };
+  }
+
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */
   static String signature(RequestType type, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
@@ -154,6 +179,7 @@ final class PqcGuidance {
           + "post-quantum signature algorithm, so nothing can replace " + written + " yet: list the "
           + "host and user keys it signs with, which will need ML-DSA replacements once SSH defines "
           + "them.";
+      case OPENPGP -> openPgp(names, Role.SIGNATURE);
       case JOSE_SIGNATURE, JOSE_SIGNER_CLASS -> written + " JWS signatures"
           + threat + "Move to ML-DSA-65 (RFC 9964) once your JWT library "
           + "and every verifier support it, and keep tokens short-lived meanwhile.";
