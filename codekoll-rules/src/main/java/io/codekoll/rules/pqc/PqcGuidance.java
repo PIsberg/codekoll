@@ -16,8 +16,15 @@ final class PqcGuidance {
 
   private static final String KEM_CALL = "KEM.getInstance(\"ML-KEM-768\")";
   private static final String DSA_CALL = "Signature.getInstance(\"ML-DSA-65\")";
-  private static final String NOT_BUILT_IN =
-      "not built into this project's Java release: use Bouncy Castle PQC or target Java 24+";
+  /**
+   * The updates verified to register ML-KEM and ML-DSA by name below Java 24 (#149): a provider
+   * listing and an ML-KEM and ML-DSA round trip run on Oracle 17.0.21.1 and 21.0.13.1; Temurin
+   * 17.0.21.1+2 and 21.0.13.1+2 and Corretto 17.0.21_1 and 21.0.13_1 ship a byte-identical SunJCE
+   * class and an equivalent SUN provider, which register both unconditionally (read from their
+   * images, not run). {@code javax.crypto.KEM} is Java 17 API too since Java SE 17 Maintenance
+   * Release 1, which 17.0.21.1 implements. Earlier updates were not checked, so none is named.
+   */
+  private static final String BACKPORT_UPDATES = "JDK 17.0.21.1 and 21.0.13.1";
 
   /**
    * The hybrid TLS 1.3 group and the JDKs verified to offer it, first in their default list:
@@ -50,7 +57,8 @@ final class PqcGuidance {
   /** Advice for quantum-vulnerable key establishment requested through {@code type}. */
   static String keyEstablishment(RequestType type, Family family, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
-    String mlKem = "ML-KEM (FIPS 203), " + availability(builtIn, KEM_CALL);
+    String mlKem = "ML-KEM (FIPS 203)" + builtInCalls(builtIn, KEM_CALL);
+    String kemNote = backportNote(builtIn, "ML-KEM", KEM_CALL);
     return switch (type) {
       case TLS_NAMED_GROUP -> written + " TLS key exchange is quantum-vulnerable: recorded traffic can "
           + "be decrypted later. Put the hybrid group " + HYBRID_GROUP + " first and keep " + written
@@ -71,17 +79,17 @@ final class PqcGuidance {
           + "key management (dir, A256KW) where both sides can share a key, and keep encrypted tokens "
           + "short-lived.";
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
-          + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same.";
+          + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same." + kemNote;
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
           ? written + " encryption is quantum-vulnerable: every KEM the JDK's HPKE offers is a classical "
               + "DHKEM, so data encrypted today can be decrypted later. Encapsulate an AES key with "
-              + mlKem + ", and encrypt with AES/GCM under that key."
+              + mlKem + ", and encrypt with AES/GCM under that key." + kemNote
           : written + " encryption is quantum-vulnerable: data encrypted today can be decrypted later. "
               + "ML-KEM is not a cipher (there is no Cipher.getInstance(\"ML-KEM\")): encapsulate an "
-              + "AES key with " + mlKem + ", and encrypt with AES/GCM under that key.";
+              + "AES key with " + mlKem + ", and encrypt with AES/GCM under that key." + kemNote;
       default -> written + " key agreement is quantum-vulnerable: traffic recorded today can be "
           + "decrypted later. Add " + mlKem + ", and derive the key from both shared secrets (hybrid) "
-          + "until every peer supports ML-KEM.";
+          + "until every peer supports ML-KEM." + kemNote;
     };
   }
 
@@ -114,9 +122,9 @@ final class PqcGuidance {
       case JOSE_SIGNATURE, JOSE_SIGNER_CLASS -> written + " JWS signatures"
           + threat + "Move to ML-DSA-65 (RFC 9964) once your JWT library "
           + "and every verifier support it, and keep tokens short-lived meanwhile.";
-      default -> written + " signatures" + threat + "Replace with ML-DSA "
-          + "(FIPS 204), " + availability(builtIn, DSA_CALL) + "; sign with both while verifiers "
-          + "migrate.";
+      default -> written + " signatures" + threat + "Replace with ML-DSA (FIPS 204)"
+          + builtInCalls(builtIn, DSA_CALL) + "; sign with both while verifiers migrate."
+          + backportNote(builtIn, "ML-DSA", DSA_CALL);
     };
   }
 
@@ -142,10 +150,28 @@ final class PqcGuidance {
       }
     }
     return String.join(", ", names) + " key material is quantum-vulnerable (used for " + use + "). "
-        + "Plan its replacement with " + replacement + ", " + availability(builtIn, calls) + ".";
+        + "Plan its replacement with " + replacement + builtInCalls(builtIn, calls) + "."
+        + backportNote(builtIn, replacement.replace(" or ", " and "), calls);
   }
 
-  private static String availability(boolean builtIn, String calls) {
-    return builtIn ? "built into this project's Java platform (" + calls + ")" : NOT_BUILT_IN;
+  /** The calls to use, inline after the algorithm's name, when the target release has them. */
+  private static String builtInCalls(boolean builtIn, String calls) {
+    return builtIn ? ", built into this project's Java platform (" + calls + ")" : "";
+  }
+
+  /**
+   * A sentence of its own for a release below 24: the API there has no ML-KEM or ML-DSA constants,
+   * but {@link #BACKPORT_UPDATES} register both by name, so the advice names them before the
+   * fallbacks.
+   */
+  private static String backportNote(boolean builtIn, String algorithms, String calls) {
+    if (builtIn) {
+      return "";
+    }
+    boolean plural = algorithms.contains(" and ");
+    String pronoun = plural ? "them" : "it";
+    return " " + algorithms + (plural ? " are" : " is") + " not in the Java API this project targets "
+        + "(Java 24 added " + pronoun + "), but " + BACKPORT_UPDATES + " provide " + pronoun
+        + " by name (" + calls + "); on other JDKs use Bouncy Castle PQC or target Java 24+.";
   }
 }

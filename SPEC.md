@@ -515,7 +515,11 @@ from the JDK provider registry (names, aliases, OIDs) plus TLS named groups, TLS
 and XML DSig `SignatureMethod` URIs; `PqcCatalogCompletenessTest` fails the build when the running
 JDK exposes a name the catalog does not classify. Guidance names ML-KEM (FIPS 203) and ML-DSA
 (FIPS 204) as built into the target platform when the analyzed release's `NamedParameterSpec`
-has the constants JDK 24 added, and Bouncy Castle PQC otherwise. The pack never rewrites code.
+has the constants JDK 24 added. Below that release the advice adds that JDK 17.0.21.1 and
+21.0.13.1 register both by name (provider listing and round trip run on Oracle 17.0.21.1 and
+21.0.13.1; Temurin 17.0.21.1+2 and 21.0.13.1+2 and Corretto 17.0.21_1 and 21.0.13_1 ship the same
+provider registrations, read from their images; `javax.crypto.KEM` is Java 17 API since Java SE 17
+Maintenance Release 1), and Bouncy Castle PQC otherwise. The pack never rewrites code.
 Design record: `specs/001-pqc-migration-scanner/`.
 
 | ID | Sev | Detection |

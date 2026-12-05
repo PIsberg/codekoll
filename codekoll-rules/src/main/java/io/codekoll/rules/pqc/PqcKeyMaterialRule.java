@@ -75,8 +75,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
   @Override
   public String fix() {
     return "Generate ML-KEM keys for key establishment, hybrid with the classical key while peers "
-        + "migrate, and ML-DSA keys for signatures. Both are built into Java 24 and later; on older "
-        + "releases use Bouncy Castle PQC.";
+        + "migrate, and ML-DSA keys for signatures. Both are built into Java 24 and later, JDK 17.0.21.1 "
+        + "and 21.0.13.1 also provide them by name, and elsewhere Bouncy Castle PQC does.";
   }
 
   @Override
