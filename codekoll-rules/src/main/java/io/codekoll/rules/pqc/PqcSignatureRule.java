@@ -27,7 +27,8 @@ public final class PqcSignatureRule extends AbstractRule {
 
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.SIGNATURE,
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
-      RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS);
+      RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS,
+      RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE);
 
   @Override
   public RuleId id() {
@@ -47,7 +48,8 @@ public final class PqcSignatureRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature "
-        + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers)";
+        + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
+        + "parameters)";
   }
 
   @Override
@@ -66,8 +68,10 @@ public final class PqcSignatureRule extends AbstractRule {
         + "algorithms (hybrid). ML-DSA is built into Java 24 and later "
         + "(Signature.getInstance(\"ML-DSA-65\")), JDK 17.0.21.1 and 21.0.13.1 also provide it by name, "
         + "and elsewhere Bouncy Castle PQC does. For JWS, "
-        + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for TLS and XML signatures the "
-        + "migration waits on certificates and on the platform offering ML-DSA there.";
+        + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for Google Tink, use MlDsaParameters or "
+        + "CompositeMlDsaParameters (JwtMlDsaParameters for JWT) with Conscrypt on the classpath; for "
+        + "TLS and XML signatures the migration waits on certificates and on the platform offering "
+        + "ML-DSA there.";
   }
 
   @Override

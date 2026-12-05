@@ -27,6 +27,19 @@ class PqcCatalogTest {
         vulnerable(RequestType.SIGNATURE, "sha256withecdsa").canonicalName());
   }
 
+  /** Tink names classify by section; the post-quantum ones stay silent (#150). */
+  @Test
+  void tinkNamesClassifyBySection() {
+    assertEquals(Family.EC, vulnerable(RequestType.TINK_SIGNATURE, "ECDSA_P256").family());
+    assertEquals(Family.EC, vulnerable(RequestType.TINK_SIGNATURE, "EcdsaSignKeyManager").family());
+    assertEquals(Family.RSASSA_PSS,
+        vulnerable(RequestType.TINK_JWT_SIGNATURE, "JwtRsaSsaPssParameters").family());
+    assertEquals(Role.KEY_ESTABLISHMENT,
+        vulnerable(RequestType.TINK_HYBRID, "DHKEM_X25519_HKDF_SHA256").role());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.TINK_HYBRID, "X_WING"));
+    assertInstanceOf(PostQuantum.class, classify(RequestType.TINK_SIGNATURE, "CompositeMlDsaParameters"));
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

@@ -78,6 +78,11 @@ final class PqcGuidance {
           + "algorithm once your JOSE library and its peers support one; until then prefer symmetric "
           + "key management (dir, A256KW) where both sides can share a key, and keep encrypted tokens "
           + "short-lived.";
+      case TINK_HYBRID -> written + " hybrid encryption is quantum-vulnerable: data encrypted today "
+          + "can be decrypted later. Tink 1.24's HPKE offers X-Wing, a KEM combining ML-KEM-768 and "
+          + "X25519: use PredefinedHybridParameters.HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305, or "
+          + "HpkeParameters with KemId.X_WING. Tink runs X-Wing through Conscrypt, which must be on the "
+          + "classpath.";
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
           + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same." + kemNote;
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
@@ -119,6 +124,14 @@ final class PqcGuidance {
           + "Sign with ML-DSA once your XML Signature stack defines an ML-DSA SignatureMethod (the "
           + "JDK's has none up to JDK 27), and list long-lived signed documents now: they will need "
           + "re-signing.";
+      case TINK_SIGNATURE -> written + " signatures" + threat + "Tink 1.24 signs with ML-DSA: use "
+          + "PredefinedSignatureParameters.ML_DSA_65 (MlDsaParameters), or CompositeMlDsaParameters to "
+          + "sign with ML-DSA and a classical algorithm together while verifiers migrate. Tink runs "
+          + "both through Conscrypt, which must be on the classpath, and registers them in "
+          + "SignatureConfig2026.get() (ML-DSA alone also through MlDsaSignKeyManager.registerPair()).";
+      case TINK_JWT_SIGNATURE -> written + " JWT signatures" + threat + "Tink 1.24 has "
+          + "JwtMlDsaParameters (ML-DSA-65 per RFC 9964): move to it once every verifier supports it, "
+          + "and keep tokens short-lived meanwhile.";
       case JOSE_SIGNATURE, JOSE_SIGNER_CLASS -> written + " JWS signatures"
           + threat + "Move to ML-DSA-65 (RFC 9964) once your JWT library "
           + "and every verifier support it, and keep tokens short-lived meanwhile.";
