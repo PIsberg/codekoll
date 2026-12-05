@@ -489,6 +489,43 @@ final class PqcSites {
   }
 
   /**
+   * Whether the library signer created at {@code path} takes a cipher engine that signs
+   * ({@code RSABlindingEngine}, a CIPHER_CLASS row with role SIGNATURE) as a constructor argument,
+   * created there or in an effectively final local: {@code new PSSSigner(new RSABlindingEngine(), ...)}
+   * makes RSA blind signatures, not ordinary ones.
+   */
+  static boolean wrapsSigningCipher(TreePath path, RuleContext ctx) {
+    if (!(path.getLeaf() instanceof NewClassTree creation)) {
+      return false;
+    }
+    for (ExpressionTree argument : creation.getArguments()) {
+      TreePath argumentPath = new TreePath(path, argument);
+      if (argument instanceof IdentifierTree
+          && ctx.trees().getElement(argumentPath) instanceof VariableElement local
+          && local.getKind() == ElementKind.LOCAL_VARIABLE) {
+        @Nullable TreePath initializer = effectivelyFinalInitializer(argumentPath, local, ctx);
+        if (initializer == null) {
+          continue;
+        }
+        argumentPath = initializer;
+      }
+      if (argumentPath.getLeaf() instanceof NewClassTree inner && signsAsCipher(inner)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean signsAsCipher(NewClassTree creation) {
+    @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
+    return simpleName != null && PqcCatalog.classifyClass(simpleName.toString())
+        .filter(entry -> entry.type() == RequestType.CIPHER_CLASS
+            && entry.classification() instanceof Vulnerable vulnerable
+            && vulnerable.role() == Role.SIGNATURE)
+        .isPresent();
+  }
+
+  /**
    * Whether the expression at {@code path} is a constructor argument of a library signer, directly
    * or through wrapping constructors: {@code new PSSSigner(new RSAEngine(), digest, 32)},
    * {@code new GenericSigner(new PKCS1Encoding(new RSAEngine()), digest)}.

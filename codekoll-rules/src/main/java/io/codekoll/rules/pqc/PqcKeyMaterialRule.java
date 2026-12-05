@@ -60,8 +60,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable key pair, key factory, key specification, key type or algorithm "
-        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA), and Bouncy Castle OpenPGP keys that both sign and "
-        + "encrypt";
+        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA, pairing-based), and Bouncy Castle OpenPGP keys that both "
+        + "sign and encrypt";
   }
 
   @Override

@@ -72,6 +72,8 @@ final class PqcCatalog {
       Map.entry("ECDHC", Family.EC),
       Map.entry("PLAIN-ECDSA", Family.EC),
       Map.entry("SM2", Family.EC),
+      // Bouncy Castle 1.87's SM9, SM9-KEM, SM9-SIGN, SM9-ENC (GM$Mappings).
+      Map.entry("SM9", Family.PAIRING),
       // Before GOST3410: the elliptic-curve variant contains the other name.
       Map.entry("ECGOST3410", Family.EC),
       Map.entry("GOST3410", Family.DSA),

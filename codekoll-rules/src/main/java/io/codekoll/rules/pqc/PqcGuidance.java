@@ -1,6 +1,8 @@
 package io.codekoll.rules.pqc;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.lang.model.element.TypeElement;
@@ -57,6 +59,15 @@ final class PqcGuidance {
   /** Advice for quantum-vulnerable key establishment requested through {@code type}. */
   static String keyEstablishment(RequestType type, Family family, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
+    @Nullable String noDropIn = withoutDropIn(names, Role.KEY_ESTABLISHMENT, switch (type) {
+      case KEY_AGREEMENT, AGREEMENT_CLASS -> " key agreement is";
+      case KEM, KEM_CLASS -> " key encapsulation is";
+      case CIPHER, CIPHER_CLASS -> " encryption is";
+      default -> " key establishment is";
+    });
+    if (noDropIn != null) {
+      return noDropIn;
+    }
     String mlKem = "ML-KEM (FIPS 203)" + builtInCalls(builtIn, KEM_CALL);
     String kemNote = backportNote(builtIn, "ML-KEM", KEM_CALL);
     return switch (type) {
@@ -191,6 +202,10 @@ final class PqcGuidance {
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */
   static String signature(RequestType type, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
+    @Nullable String noDropIn = withoutDropIn(names, Role.SIGNATURE, " signatures are");
+    if (noDropIn != null) {
+      return noDropIn;
+    }
     String threat = " are quantum-vulnerable: a future quantum computer can forge them. ";
     return switch (type) {
       case TLS_SIGNATURE_SCHEME -> written + " TLS signatures" + threat
@@ -225,7 +240,109 @@ final class PqcGuidance {
     };
   }
 
+  /** Bouncy Castle schemes without a drop-in post-quantum replacement (#150). */
+  private enum NoDropIn { IDENTITY_BASED, BLS, BIP340, BLIND_RSA, NACCACHE_STERN }
+
+  private static final Map<String, NoDropIn> NO_DROP_IN = Map.ofEntries(
+      Map.entry("SM9Signer", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9KeyExchange", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9KEMGenerator", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9KEMExtractor", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9Engine", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9SigMasterKeyPairGenerator", NoDropIn.IDENTITY_BASED),
+      Map.entry("SM9EncMasterKeyPairGenerator", NoDropIn.IDENTITY_BASED),
+      Map.entry("SAKKEKEMSGenerator", NoDropIn.IDENTITY_BASED),
+      Map.entry("SAKKEKEMExtractor", NoDropIn.IDENTITY_BASED),
+      Map.entry("ECCSISigner", NoDropIn.IDENTITY_BASED),
+      Map.entry("ECCSIKeyPairGenerator", NoDropIn.IDENTITY_BASED),
+      Map.entry("BLSSigner", NoDropIn.BLS),
+      Map.entry("BLSKeyPairGenerator", NoDropIn.BLS),
+      Map.entry("BIP340Signer", NoDropIn.BIP340),
+      Map.entry("RSABlindSignatureClient", NoDropIn.BLIND_RSA),
+      Map.entry("RSABlindSignatureServer", NoDropIn.BLIND_RSA),
+      Map.entry("RSABlindingEngine", NoDropIn.BLIND_RSA),
+      Map.entry("NaccacheSternEngine", NoDropIn.NACCACHE_STERN),
+      Map.entry("NaccacheSternKeyPairGenerator", NoDropIn.NACCACHE_STERN));
+
+  /** The library classes with advice of their own, for the test that keeps them catalog rows. */
+  static Set<String> classesWithOwnAdvice() {
+    return NO_DROP_IN.keySet();
+  }
+
+  /**
+   * Advice for a single name whose scheme has no drop-in post-quantum replacement, or null for any
+   * other site: a Bouncy Castle class, or one of Bouncy Castle's SM9 JCA names (SM9, SM9-KEM,
+   * SM9-SIGN, SM9-ENC). {@code subject} says what the site does: " signatures are", " keys are",
+   * " key agreement is".
+   */
+  static @Nullable String withoutDropIn(List<String> names, Role role, String subject) {
+    if (names.size() != 1) {
+      return null;
+    }
+    String written = names.get(0);
+    @Nullable NoDropIn scheme = NO_DROP_IN.get(written);
+    if (scheme == null && written.toUpperCase(Locale.ROOT).startsWith("SM9")) {
+      scheme = NoDropIn.IDENTITY_BASED;
+    }
+    return scheme == null ? null : noDropIn(written, scheme, role, subject);
+  }
+
+  /** Advice for a library signer built on a cipher engine that blinds (new PSSSigner(new RSABlindingEngine(), ...)). */
+  static String blindRsa(List<String> names) {
+    return noDropIn(String.join(", ", names), NoDropIn.BLIND_RSA, Role.SIGNATURE, " signatures are");
+  }
+
+  private static String noDropIn(String written, NoDropIn scheme, Role role, String subject) {
+    boolean keys = " keys are".equals(subject);
+    String threat;
+    if (role == Role.SIGNATURE) {
+      threat = keys ? "a future quantum computer can forge signatures made with them."
+          : "a future quantum computer can forge them.";
+    } else if (role == Role.KEY_ESTABLISHMENT) {
+      threat = keys ? "data encrypted to them today can be decrypted later."
+          : "data it protects today can be decrypted later.";
+    } else {
+      threat = "a future quantum computer can derive the private keys from the public ones.";
+    }
+    String replacement = switch (role) {
+      case SIGNATURE -> "ML-DSA (FIPS 204)";
+      case KEY_ESTABLISHMENT -> "ML-KEM (FIPS 203)";
+      default -> "ML-KEM (FIPS 203) or ML-DSA (FIPS 204)";
+    };
+    return written + subject + " quantum-vulnerable: " + threat + " " + switch (scheme) {
+      case IDENTITY_BASED -> identityBased(written) + ", and no post-quantum identity-based scheme is "
+          + "standardized: move to " + replacement + ", which means distributing public keys or "
+          + "certificates instead of deriving keys from identities.";
+      case BLS -> "No standardized post-quantum signature aggregates like BLS: ML-DSA (FIPS 204) "
+          + "replaces it with one signature per signer, 3,309 bytes each for ML-DSA-65 instead of one "
+          + "aggregate of 96 bytes, so plan for the size where signatures are aggregated.";
+      case BIP340 -> "BIP 340 Schnorr signatures are fixed by the protocol that verifies them (Bitcoin's "
+          + "Taproot, Nostr): replace them only once that protocol defines a post-quantum signature, "
+          + "and list the keys and what they control meanwhile.";
+      case BLIND_RSA -> "No post-quantum blind signature is standardized (RFC 9474 specifies RSA "
+          + "only): list where blind signatures are issued and verified, and plan the protocol change "
+          + "with the parties that rely on them.";
+      case NACCACHE_STERN -> "Naccache-Stern encryption is additively homomorphic and ML-KEM is not: "
+          + "where ciphertexts are combined (addCryptedBlocks), plan a lattice-based homomorphic "
+          + "scheme, none of which NIST has standardized; elsewhere, encapsulate an AES key with "
+          + "ML-KEM (FIPS 203) and encrypt with AES/GCM under it.";
+    };
+  }
+
+  /** "SM9 is identity-based (pairing-based)": ECCSI is identity-based without pairings. */
+  private static String identityBased(String written) {
+    String upper = written.toUpperCase(Locale.ROOT);
+    if (upper.startsWith("ECCSI")) {
+      return "ECCSI is identity-based";
+    }
+    return (upper.startsWith("SAKKE") ? "SAKKE" : "SM9") + " is identity-based (pairing-based)";
+  }
+
   static String keyMaterial(List<String> names, Role role, boolean builtIn) {
+    @Nullable String noDropIn = withoutDropIn(names, role, " keys are");
+    if (noDropIn != null) {
+      return noDropIn;
+    }
     String use;
     String replacement;
     String calls;

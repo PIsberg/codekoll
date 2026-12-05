@@ -62,7 +62,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
 
   @Override
   public String description() {
-    return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
+    return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, pairing-based, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
         + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange, Bouncy Castle "
         + "OpenPGP encryption keys, JSch kex settings)";
@@ -158,6 +158,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
             .filter(request -> !request.vulnerable().isEmpty())
             // OpenPGP sites carry their use: signatures and keys that do both go to the other rules.
             .filter(request -> request.type() != RequestType.OPENPGP
+                || request.role() == Role.KEY_ESTABLISHMENT)
+            // RSABlindingEngine is a cipher engine that blinds for a signature: the signature rule's.
+            .filter(request -> request.type() != RequestType.CIPHER_CLASS
                 || request.role() == Role.KEY_ESTABLISHMENT)
             // An engine that only reaches signers' constructors signs; the signature rule reports
             // the signer.
