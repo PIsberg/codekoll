@@ -21,8 +21,10 @@ final class PqcGuidance {
 
   /**
    * The hybrid TLS 1.3 group and the JDKs verified to offer it, first in their default list:
-   * Temurin and Oracle 25.0.5, Oracle 27.0.1. Absent from 21.0.13 and 24.0.1. The group is a runtime
-   * name, so the analyzed release cannot tell whether the deployed JDK has it.
+   * Temurin and Oracle 25.0.5, Oracle 27.0.1. Absent from Oracle 21.0.13 and OpenJDK 24.0.1, where a
+   * handshake with the name in {@code setNamedGroups} or {@code jdk.tls.namedGroups} still succeeds
+   * on the classical groups: the unknown name is skipped. The group is a runtime name, so the
+   * analyzed release cannot tell whether the deployed JDK has it.
    */
   private static final String HYBRID_GROUP = "X25519MLKEM768";
   private static final String HYBRID_JDKS = "JDK 25.0.5+ and 27+";
@@ -53,7 +55,7 @@ final class PqcGuidance {
       case TLS_NAMED_GROUP -> written + " TLS key exchange is quantum-vulnerable: recorded traffic can "
           + "be decrypted later. Put the hybrid group " + HYBRID_GROUP + " first and keep " + written
           + " as fallback: " + HYBRID_JDKS + " support it and enable it by default, so a list without "
-          + "it turns it off.";
+          + "it turns it off. A JDK that lacks the group skips the name.";
       case TLS_CIPHER_SUITE -> written + " TLS 1.2 key exchange is quantum-vulnerable: recorded traffic "
           + "can be decrypted later, and TLS 1.2 cannot negotiate a post-quantum group. Prefer TLS 1.3 "
           + "suites (TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256): their key exchange follows the "
@@ -63,8 +65,8 @@ final class PqcGuidance {
           + "algorithm once your JOSE library and its peers support one; until then prefer symmetric "
           + "key management (dir, A256KW) where both sides can share a key, and keep encrypted tokens "
           + "short-lived.";
-      case KEM -> written + " key encapsulation is quantum-vulnerable: traffic recorded today can be "
-          + "decrypted later. Switch to " + mlKem + "; the KEM API stays the same.";
+      case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
+          + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same.";
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
           ? written + " encryption is quantum-vulnerable: every KEM the JDK's HPKE offers is a classical "
               + "DHKEM, so data encrypted today can be decrypted later. Encapsulate an AES key with "
@@ -76,6 +78,20 @@ final class PqcGuidance {
           + "decrypted later. Add " + mlKem + ", and derive the key from both shared secrets (hybrid) "
           + "until every peer supports ML-KEM.";
     };
+  }
+
+  /**
+   * Advice for a TLS group list that names a post-quantum group behind classical ones. In handshakes
+   * on Temurin 25.0.5 and Oracle 27.0.1 a client list of {@code x25519, X25519MLKEM768} negotiated
+   * x25519 with a server that prefers the hybrid group, and a server list in that order negotiated
+   * the hybrid group with a client that prefers it: the client's order decides.
+   */
+  static String tlsGroupOrder(List<String> ahead, String postQuantum) {
+    String written = String.join(", ", ahead);
+    return written + " " + (ahead.size() == 1 ? "is" : "are") + " listed before the post-quantum group "
+        + postQuantum + ": a JDK client offers its groups in this order and a JDK server takes the first "
+        + "one it supports, so the key exchange stays classical and recorded traffic can be decrypted "
+        + "later. Move " + postQuantum + " to the front and keep " + written + " as fallback.";
   }
 
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */

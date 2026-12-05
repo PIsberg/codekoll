@@ -152,4 +152,24 @@ class PqcCatalogTest {
   void propertyListsSplitOnCommasAndTrim() {
     assertEquals(List.of("x25519", "ffdhe2048"), PqcCatalog.splitList(" x25519 , ffdhe2048,"));
   }
+
+  /** A class is matched by the exact simple name the library declares, in one section only. */
+  @Test
+  void libraryClassNamesMatchExactly() {
+    assertEquals(RequestType.CIPHER_CLASS, PqcCatalog.classifyClass("RSAEngine").orElseThrow().type());
+    assertEquals(RequestType.JOSE_SIGNER_CLASS,
+        PqcCatalog.classifyClass("RSASSASigner").orElseThrow().type());
+    assertTrue(PqcCatalog.classifyClass("rsaengine").isEmpty());
+    assertTrue(PqcCatalog.classifyClass("RSAENGINE").isEmpty());
+    assertTrue(PqcCatalog.classifyClass("String").isEmpty());
+  }
+
+  /** IANA TLS supported groups with ML-KEM (RFC 10024 hybrids and the pure groups). */
+  @Test
+  void registeredPostQuantumTlsGroupsAreSafe() {
+    for (String group : List.of("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "MLKEM512",
+        "MLKEM768", "MLKEM1024")) {
+      assertInstanceOf(PostQuantum.class, classify(RequestType.TLS_NAMED_GROUP, group), group);
+    }
+  }
 }

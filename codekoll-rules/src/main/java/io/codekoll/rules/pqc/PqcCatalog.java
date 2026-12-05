@@ -22,11 +22,13 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Classifies algorithm names by request type. Named entries come from {@code pqc-catalog.tsv},
- * generated from the JDK provider registry; symmetric and post-quantum families are recognised by
- * prefix so that new modes and parameter sets of known-safe families need no entry. A name that
- * is neither is unclassified, which {@code PqcCatalogCompletenessTest} turns into a build failure
- * for every name the running JDK exposes.
+ * Classifies algorithm names by request type, and library classes by simple name. Named entries
+ * come from {@code pqc-catalog.tsv}: the JDK sections are generated from the JDK provider registry,
+ * the JOSE and library-class sections are written by hand from the libraries' jars. Symmetric and
+ * post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
+ * families need no entry. A name that is neither is unclassified, which
+ * {@code PqcCatalogCompletenessTest} turns into a build failure for every name the running JDK
+ * exposes.
  */
 final class PqcCatalog {
 
@@ -77,7 +79,21 @@ final class PqcCatalog {
   private static final Map<String, Family> SUITE_KEY_EXCHANGE = Map.of("RSA", Family.RSA,
       "DH", Family.DH, "DHE", Family.DH, "ECDH", Family.EC, "ECDHE", Family.EC);
 
-  private static final Map<RequestType, Map<String, Classification>> TABLE = load();
+  /** Catalog sections whose names are library classes, not algorithm names. */
+  private static final Set<RequestType> CLASS_TYPES = EnumSet.of(RequestType.CIPHER_CLASS,
+      RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS,
+      RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS, RequestType.KEY_PAIR_CLASS);
+
+  /** A library class with a catalog entry, and the section it is listed in. */
+  record ClassEntry(RequestType type, Classification classification) {}
+
+  /** Both lookups, filled by one pass over the resource. */
+  private record Tables(Map<RequestType, Map<String, Classification>> names,
+      Map<String, ClassEntry> classes) {}
+
+  private static final Tables TABLES = load();
+
+  private static final Map<RequestType, Map<String, Classification>> TABLE = TABLES.names();
 
   private PqcCatalog() {}
 
@@ -111,24 +127,12 @@ final class PqcCatalog {
     return Optional.empty();
   }
 
-  /** Catalog sections for library classes, in lookup order; a class name appears in at most one. */
-  private static final List<RequestType> CLASS_TYPES = List.of(RequestType.CIPHER_CLASS,
-      RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS, RequestType.SIGNER_CLASS,
-      RequestType.JOSE_SIGNER_CLASS, RequestType.KEY_PAIR_CLASS);
-
-  /** A library class with a catalog entry, and the section it was found in. */
-  record ClassEntry(RequestType type, Classification classification) {}
-
-  /** The catalog entry for a library class's simple name, or empty when it is not listed. */
+  /**
+   * The catalog entry for a library class's simple name, spelled exactly as the library declares
+   * it, or empty when it is not listed. Loading fails if two sections list the same class.
+   */
   static Optional<ClassEntry> classifyClass(String simpleName) {
-    String key = simpleName.toUpperCase(Locale.ROOT);
-    for (RequestType type : CLASS_TYPES) {
-      Classification entry = TABLE.getOrDefault(type, Map.of()).get(key);
-      if (entry != null) {
-        return Optional.of(new ClassEntry(type, entry));
-      }
-    }
-    return Optional.empty();
+    return Optional.ofNullable(TABLES.classes().get(simpleName));
   }
 
   /** Upper-cased names with an explicit entry for {@code type}. */
@@ -177,8 +181,9 @@ final class PqcCatalog {
         : new Vulnerable(family, Role.KEY_ESTABLISHMENT, suite.trim());
   }
 
-  private static Map<RequestType, Map<String, Classification>> load() {
+  private static Tables load() {
     Map<RequestType, Map<String, Classification>> table = new EnumMap<>(RequestType.class);
+    Map<String, ClassEntry> classes = new HashMap<>();
     List<String> lines;
     try (InputStream in = Objects.requireNonNull(PqcCatalog.class.getResourceAsStream(RESOURCE),
             "missing resource " + RESOURCE);
@@ -190,16 +195,16 @@ final class PqcCatalog {
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
       if (!line.isBlank() && !line.startsWith("#")) {
-        addRow(table, line, i + 1);
+        addRow(table, classes, line, i + 1);
       }
     }
     Map<RequestType, Map<String, Classification>> frozen = new EnumMap<>(RequestType.class);
     table.forEach((type, entries) -> frozen.put(type, Map.copyOf(entries)));
-    return Collections.unmodifiableMap(frozen);
+    return new Tables(Collections.unmodifiableMap(frozen), Map.copyOf(classes));
   }
 
-  private static void addRow(Map<RequestType, Map<String, Classification>> table, String line,
-      int lineNumber) {
+  private static void addRow(Map<RequestType, Map<String, Classification>> table,
+      Map<String, ClassEntry> classes, String line, int lineNumber) {
     String[] columns = line.split("\t");
     if (columns.length != 5) {
       throw new IllegalStateException(RESOURCE + ":" + lineNumber + " needs 5 tab-separated columns");
@@ -213,6 +218,14 @@ final class PqcCatalog {
       default -> throw new IllegalStateException(RESOURCE + ":" + lineNumber + " unknown class "
           + columns[1]);
     };
+    if (CLASS_TYPES.contains(type)) {
+      for (String name : names) {
+        if (classes.putIfAbsent(name.trim(), new ClassEntry(type, classification)) != null) {
+          throw new IllegalStateException(RESOURCE + ":" + lineNumber + " duplicates class " + name);
+        }
+      }
+      return;
+    }
     Map<String, Classification> entries = table.computeIfAbsent(type, t -> new HashMap<>());
     for (String name : names) {
       if (entries.putIfAbsent(key(type, name), classification) != null) {

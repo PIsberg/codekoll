@@ -15,6 +15,7 @@ import io.codekoll.api.Severity;
 import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import io.codekoll.rules.support.SourceKinds;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -33,7 +34,10 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       RequestType.KEY_FACTORY, RequestType.ALGORITHM_PARAMETERS,
       RequestType.ALGORITHM_PARAMETER_GENERATOR, RequestType.KEY_PAIR_CLASS);
 
-  /** Sites that only describe a key: reported unless the method already reports where it comes from. */
+  /**
+   * Sites that only describe a key: reported unless the method already reports where a key of the
+   * same family comes from.
+   */
   private static final Set<RequestType> DESCRIPTIONS =
       EnumSet.of(RequestType.PARAMETER_SPEC, RequestType.KEY_TYPE);
 
@@ -136,7 +140,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
             .filter(request -> FACTORIES.contains(request.type())
                 || DESCRIPTIONS.contains(request.type())
                     && !PqcSites.enclosingMethodContains(path, ctx,
-                        other -> FACTORIES.contains(other.type()) && !other.vulnerable().isEmpty()))
+                        other -> FACTORIES.contains(other.type())
+                            && !Collections.disjoint(other.keyFamilies(), request.keyFamilies())))
             .ifPresent(request -> ctx.report(node,
                 PqcGuidance.keyMaterial(request.vulnerableNames(), request.role(), builtIn(ctx))));
       }

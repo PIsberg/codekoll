@@ -57,11 +57,30 @@ class PqcGuidanceTest {
     assertEquals("x25519, secp256r1 TLS key exchange is quantum-vulnerable: recorded traffic can be "
         + "decrypted later. Put the hybrid group X25519MLKEM768 first and keep x25519, secp256r1 as "
         + "fallback: JDK 25.0.5+ and 27+ support it and enable it by default, so a list without it "
-        + "turns it off.", PqcGuidance.keyEstablishment(RequestType.TLS_NAMED_GROUP, Family.XDH,
+        + "turns it off. A JDK that lacks the group skips the name.",
+        PqcGuidance.keyEstablishment(RequestType.TLS_NAMED_GROUP, Family.XDH,
             List.of("x25519", "secp256r1"), false));
     String suite = PqcGuidance.keyEstablishment(RequestType.TLS_CIPHER_SUITE, Family.EC,
         List.of("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"), true);
     assertTrue(suite.contains("TLS 1.3") && suite.contains("X25519MLKEM768"), suite);
+  }
+
+  @Test
+  void tlsGroupOrderAdviceNamesOnlyTheGroupsAheadOfThePostQuantumOne() {
+    assertEquals("x25519 is listed before the post-quantum group X25519MLKEM768: a JDK client offers "
+        + "its groups in this order and a JDK server takes the first one it supports, so the key "
+        + "exchange stays classical and recorded traffic can be decrypted later. Move X25519MLKEM768 "
+        + "to the front and keep x25519 as fallback.",
+        PqcGuidance.tlsGroupOrder(List.of("x25519"), "X25519MLKEM768"));
+    assertTrue(PqcGuidance.tlsGroupOrder(List.of("x25519", "secp256r1"), "X25519MLKEM768")
+        .startsWith("x25519, secp256r1 are listed before"));
+  }
+
+  @Test
+  void libraryKemClassesGetTheKemAdvice() {
+    assertEquals(PqcGuidance.keyEstablishment(RequestType.KEM, Family.RSA, List.of("RSAKEMGenerator"),
+        true), PqcGuidance.keyEstablishment(RequestType.KEM_CLASS, Family.RSA,
+            List.of("RSAKEMGenerator"), true));
   }
 
   @Test

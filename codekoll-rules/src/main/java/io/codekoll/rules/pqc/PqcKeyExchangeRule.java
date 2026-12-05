@@ -13,6 +13,8 @@ import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import io.codekoll.rules.support.SourceKinds;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -28,11 +30,11 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.KEY_AGREEMENT,
       RequestType.KEM, RequestType.CIPHER, RequestType.TLS_NAMED_GROUP,
       RequestType.TLS_CIPHER_SUITE, RequestType.JOSE_KEY_MANAGEMENT, RequestType.CIPHER_CLASS,
-      RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS);
+      RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS);
 
-  /** Classical agreement next to ML-KEM in one method is the recommended hybrid, not a finding. */
-  private static final Set<RequestType> HYBRID_CANDIDATES =
-      EnumSet.of(RequestType.KEY_AGREEMENT, RequestType.KEM, RequestType.AGREEMENT_CLASS);
+  /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
+  private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
+      RequestType.KEM, RequestType.AGREEMENT_CLASS, RequestType.KEM_CLASS);
 
   @Override
   public RuleId id() {
@@ -71,7 +73,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "the classical algorithm until every peer migrates. ML-KEM is built into Java 24 and later "
         + "(KEM.getInstance(\"ML-KEM-768\")); on older releases use Bouncy Castle PQC. The finding "
         + "names the fix for its site: for TLS, list the hybrid group X25519MLKEM768 first (JDK 25.0.5+ "
-        + "and 27+ offer it and enable it by default) and prefer TLS 1.3 suites; for RSA or ECIES "
+        + "and 27+ offer it and enable it by default; the client's list order decides, and a JDK "
+        + "without the group skips the name) and prefer TLS 1.3 suites; for RSA or ECIES "
         + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
         + "ML-KEM algorithm once the JOSE library supports one.";
   }
@@ -124,14 +127,34 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
-            // A TLS group list that names the hybrid group keeps classical groups as fallback.
-            .filter(request -> request.type() != RequestType.TLS_NAMED_GROUP
-                || !request.selectsPostQuantum(Family.ML_KEM))
+            // An engine handed to a signer's constructor signs; the signature rule reports the signer.
+            .filter(request -> request.type() != RequestType.CIPHER_CLASS
+                || !PqcSites.isSignerArgument(getCurrentPath()))
             .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
                 || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
                     other -> other.selectsPostQuantum(Family.ML_KEM)))
-            .ifPresent(request -> ctx.report(node, PqcGuidance.keyEstablishment(request.type(),
-                request.family(), request.vulnerableNames(), builtIn(ctx))));
+            .ifPresent(request -> {
+              @Nullable String message = message(request, ctx);
+              if (message != null) {
+                ctx.report(node, message);
+              }
+            });
+      }
+
+      /**
+       * A TLS group list is ordered: led by a post-quantum group it keeps its classical groups as
+       * fallback and is not a finding; with classical groups ahead of that group, those are.
+       */
+      private @Nullable String message(PqcSites.Request request, RuleContext ctx) {
+        Optional<String> postQuantum = request.type() == RequestType.TLS_NAMED_GROUP
+            ? request.firstPostQuantum(Family.ML_KEM)
+            : Optional.empty();
+        if (postQuantum.isEmpty()) {
+          return PqcGuidance.keyEstablishment(request.type(), request.family(),
+              request.vulnerableNames(), builtIn(ctx));
+        }
+        List<String> ahead = request.vulnerableNamesAheadOf(Family.ML_KEM);
+        return ahead.isEmpty() ? null : PqcGuidance.tlsGroupOrder(ahead, postQuantum.get());
       }
     };
   }

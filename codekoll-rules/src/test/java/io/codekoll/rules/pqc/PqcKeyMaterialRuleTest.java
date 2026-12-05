@@ -206,4 +206,35 @@ class PqcKeyMaterialRuleTest {
         }
         """);
   }
+
+  /**
+   * The deduplication is per family: an RSA key factory explains an RSA cast, not an EC one. A
+   * RSASSA-PSS key is an RSA key.
+   */
+  @Test
+  void reportsKeyTypesAndSpecsOfAnotherFamilyThanTheFactoryInTheirMethod() {
+    RuleTestHarness.assertFixture(rule, "P6", """
+        import java.security.Key;
+        import java.security.KeyFactory;
+        import java.security.KeyPairGenerator;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        import java.security.spec.ECGenParameterSpec;
+        import java.security.spec.RSAKeyGenParameterSpec;
+        class P6 {
+          Object mixed(Key key) throws Exception {
+            KeyFactory factory = KeyFactory.getInstance("RSA"); // :: CK-PQC-KEY-MATERIAL
+            if (key instanceof RSAPublicKey rsa) {
+              return rsa;
+            }
+            return (ECPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object pss() throws Exception {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSASSA-PSS"); // :: CK-PQC-KEY-MATERIAL
+            generator.initialize(new RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4));
+            return new ECGenParameterSpec("secp256r1"); // :: CK-PQC-KEY-MATERIAL
+          }
+        }
+        """);
+  }
 }

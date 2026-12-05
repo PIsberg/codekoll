@@ -1,7 +1,6 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.AssignmentTree;
-import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -20,9 +19,11 @@ import com.sun.source.util.TreePathScanner;
 import io.codekoll.rules.pqc.Classification.Vulnerable;
 import io.codekoll.rules.support.RuleContext;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import javax.lang.model.element.Element;
@@ -76,8 +77,50 @@ final class PqcSites {
     }
 
     boolean selectsPostQuantum(Family family) {
-      return names.stream().anyMatch(named -> named.classification()
-          instanceof Classification.PostQuantum pq && pq.family() == family);
+      return firstPostQuantum(family).isPresent();
+    }
+
+    /** The first name of post-quantum {@code family} as written, in site order. */
+    Optional<String> firstPostQuantum(Family family) {
+      return names.stream()
+          .filter(named -> isPostQuantum(named, family))
+          .map(Named::written)
+          .findFirst();
+    }
+
+    /**
+     * Vulnerable names written before the first name of post-quantum {@code family}: the ones an
+     * ordered list such as TLS named groups prefers to it. Every vulnerable name when the site has
+     * no such post-quantum name.
+     */
+    List<String> vulnerableNamesAheadOf(Family family) {
+      List<String> ahead = new ArrayList<>();
+      for (Named named : names) {
+        if (isPostQuantum(named, family)) {
+          break;
+        }
+        if (named.classification() instanceof Vulnerable) {
+          ahead.add(named.written());
+        }
+      }
+      return ahead;
+    }
+
+    /**
+     * Families of the vulnerable names as key families: an RSASSA-PSS key is an RSA key, so both
+     * count as RSA.
+     */
+    Set<Family> keyFamilies() {
+      Set<Family> families = EnumSet.noneOf(Family.class);
+      for (Named named : vulnerable()) {
+        Family family = ((Vulnerable) named.classification()).family();
+        families.add(family == Family.RSASSA_PSS ? Family.RSA : family);
+      }
+      return families;
+    }
+
+    private static boolean isPostQuantum(Named named, Family family) {
+      return named.classification() instanceof Classification.PostQuantum pq && pq.family() == family;
     }
   }
 
@@ -129,8 +172,16 @@ final class PqcSites {
       "XECPublicKeySpec", "XECPrivateKeySpec", "EdECPublicKeySpec", "EdECPrivateKeySpec",
       "DSAPublicKeySpec", "DSAPrivateKeySpec", "DHPublicKeySpec", "DHPrivateKeySpec");
 
-  /** BC PKIX's JCA signer builder takes a JCA name: {@code new JcaContentSignerBuilder("SHA256withRSA")}. */
+  /**
+   * BC PKIX's JCA signer builder takes a JCA name as its first argument:
+   * {@code new JcaContentSignerBuilder("SHA256withRSA")}. Four of its five constructors (bcpkix 1.87)
+   * take more, for example the {@code PSSParameterSpec} of an RSASSA-PSS request.
+   */
   private static final String JCA_CONTENT_SIGNER_BUILDER = "JcaContentSignerBuilder";
+
+  /** Library signers; an engine passed to one of their constructors signs, it does not encrypt. */
+  private static final Set<RequestType> SIGNER_TYPES =
+      EnumSet.of(RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS);
 
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
@@ -216,10 +267,8 @@ final class PqcSites {
       return matchKeyType(path, cast, cast.getType(), ctx);
     }
     if (leaf instanceof InstanceOfTree test) {
+      // The tested type, also for a binding pattern; null for a record pattern, which names no key.
       Tree type = test.getType();
-      if (type == null && test.getPattern() instanceof BindingPatternTree binding) {
-        type = binding.getVariable().getType();
-      }
       return type == null ? Optional.empty() : matchKeyType(path, test, type, ctx);
     }
     return Optional.empty();
@@ -253,6 +302,33 @@ final class PqcSites {
       }
     }.scan(method, null);
     return found.get();
+  }
+
+  /**
+   * Whether the creation at {@code path} is a constructor argument of a library signer, directly or
+   * through wrapping constructors: {@code new PSSSigner(new RSAEngine(), digest, 32)},
+   * {@code new GenericSigner(new PKCS1Encoding(new RSAEngine()), digest)}. The engine is then the
+   * signer's primitive and encrypts nothing.
+   */
+  static boolean isSignerArgument(TreePath path) {
+    Tree argument = path.getLeaf();
+    for (TreePath parent = path.getParentPath(); parent != null
+        && parent.getLeaf() instanceof NewClassTree creation
+        && creation.getArguments().contains(argument); parent = parent.getParentPath()) {
+      @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
+      if (simpleName != null && PqcCatalog.classifyClass(simpleName.toString())
+          .filter(entry -> SIGNER_TYPES.contains(entry.type())).isPresent()) {
+        return true;
+      }
+      argument = creation;
+    }
+    return false;
+  }
+
+  /** The simple name a type is written with ({@code RSAEngine}, {@code engines.RSAEngine}). */
+  private static @Nullable Name simpleNameOf(Tree type) {
+    return type instanceof MemberSelectTree qualified ? qualified.getIdentifier()
+        : type instanceof IdentifierTree plain ? plain.getName() : null;
   }
 
   private static Optional<Request> matchCall(TreePath path, MethodInvocationTree call, RuleContext ctx) {
@@ -319,9 +395,7 @@ final class PqcSites {
   }
 
   private static Optional<Request> matchCreation(TreePath path, NewClassTree creation, RuleContext ctx) {
-    Tree created = creation.getIdentifier();
-    Name simpleName = created instanceof MemberSelectTree qualified ? qualified.getIdentifier()
-        : created instanceof IdentifierTree plain ? plain.getName() : null;
+    @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
     if (simpleName == null) {
       return Optional.empty();
     }
@@ -355,10 +429,10 @@ final class PqcSites {
   private static Optional<Request> matchLibraryClass(TreePath path, NewClassTree creation, Name simpleName,
       RuleContext ctx) {
     if (simpleName.contentEquals(JCA_CONTENT_SIGNER_BUILDER)) {
-      return creation.getArguments().size() == 1
-          ? request(creation, RequestType.SIGNATURE,
-              single(new TreePath(path, creation.getArguments().get(0)), ctx))
-          : Optional.empty();
+      return creation.getArguments().isEmpty()
+          ? Optional.empty()
+          : request(creation, RequestType.SIGNATURE,
+              single(new TreePath(path, creation.getArguments().get(0)), ctx));
     }
     String name = simpleName.toString();
     return PqcCatalog.classifyClass(name).map(entry -> {
@@ -373,8 +447,7 @@ final class PqcSites {
 
   /** {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}. */
   private static Optional<Request> matchKeyType(TreePath path, Tree site, Tree typeTree, RuleContext ctx) {
-    Name simpleName = typeTree instanceof MemberSelectTree qualified ? qualified.getIdentifier()
-        : typeTree instanceof IdentifierTree plain ? plain.getName() : null;
+    @Nullable Name simpleName = simpleNameOf(typeTree);
     if (simpleName == null || !isOneOf(simpleName, KEY_TYPE_SIMPLE_NAMES)) {
       return Optional.empty();
     }
