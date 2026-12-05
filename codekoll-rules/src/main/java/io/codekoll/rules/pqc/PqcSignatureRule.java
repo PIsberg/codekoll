@@ -3,6 +3,8 @@ package io.codekoll.rules.pqc;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePathScanner;
 import io.codekoll.api.RuleId;
 import io.codekoll.api.RulePack;
@@ -16,7 +18,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * CK-PQC-SIGNATURE: signatures a quantum computer can forge (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA),
- * including TLS signature schemes and XML signature methods.
+ * including TLS signature schemes, XML signature methods, JOSE algorithms and the Bouncy Castle and
+ * Nimbus classes that sign.
  */
 public final class PqcSignatureRule extends AbstractRule {
 
@@ -24,7 +27,7 @@ public final class PqcSignatureRule extends AbstractRule {
 
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.SIGNATURE,
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
-      RequestType.JOSE_SIGNATURE);
+      RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS);
 
   @Override
   public RuleId id() {
@@ -44,7 +47,7 @@ public final class PqcSignatureRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature "
-        + "schemes; XML signature methods)";
+        + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers)";
   }
 
   @Override
@@ -60,8 +63,10 @@ public final class PqcSignatureRule extends AbstractRule {
   @Override
   public String fix() {
     return "Sign with ML-DSA (FIPS 204, ML-DSA-65 by default); while verifiers differ, sign with both "
-        + "algorithms (hybrid). ML-DSA is built into Java 24 and later (Signature.getInstance(\"ML-DSA\")); "
-        + "on older releases use Bouncy Castle PQC.";
+        + "algorithms (hybrid). ML-DSA is built into Java 24 and later "
+        + "(Signature.getInstance(\"ML-DSA-65\")); on older releases use Bouncy Castle PQC. For JWS, "
+        + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for TLS and XML signatures the "
+        + "migration waits on certificates and on the platform offering ML-DSA there.";
   }
 
   @Override
@@ -90,22 +95,30 @@ public final class PqcSignatureRule extends AbstractRule {
 
       @Override
       public Void visitMethodInvocation(MethodInvocationTree node, RuleContext ctx) {
-        PqcSites.match(getCurrentPath(), ctx)
-            .filter(request -> REPORTED.contains(request.type()))
-            .filter(request -> !request.vulnerable().isEmpty())
-            .ifPresent(request -> ctx.report(node,
-                PqcGuidance.signature(request.vulnerableNames(), builtIn(ctx))));
+        check(node, ctx);
         return super.visitMethodInvocation(node, ctx);
+      }
+
+      /** Library signers and signer builders name their algorithm in the constructor call. */
+      @Override
+      public Void visitNewClass(NewClassTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitNewClass(node, ctx);
       }
 
       /** JOSE algorithm constants are field accesses, not calls. */
       @Override
       public Void visitMemberSelect(MemberSelectTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitMemberSelect(node, ctx);
+      }
+
+      private void check(Tree node, RuleContext ctx) {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
-            .ifPresent(request -> ctx.report(node, PqcGuidance.signature(request.vulnerableNames(), builtIn(ctx))));
-        return super.visitMemberSelect(node, ctx);
+            .ifPresent(request -> ctx.report(node,
+                PqcGuidance.signature(request.type(), request.vulnerableNames(), builtIn(ctx))));
       }
     };
   }

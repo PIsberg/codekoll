@@ -1,10 +1,12 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import io.codekoll.api.RuleId;
@@ -18,8 +20,10 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * CK-PQC-KEY-MATERIAL: quantum-vulnerable keys and parameters (RSA, EC, DSA, DH, XDH, EdDSA). INFO,
- * because the key's use is decided elsewhere and those sites carry the warnings.
+ * CK-PQC-KEY-MATERIAL: quantum-vulnerable keys and parameters (RSA, EC, DSA, DH, XDH, EdDSA): key
+ * factories and generators, key and parameter specifications, casts and type tests to
+ * algorithm-specific key types, and Bouncy Castle and Nimbus key generators. INFO, because the key's
+ * use is decided elsewhere and those sites carry the warnings.
  */
 public final class PqcKeyMaterialRule extends AbstractRule {
 
@@ -27,7 +31,11 @@ public final class PqcKeyMaterialRule extends AbstractRule {
 
   private static final Set<RequestType> FACTORIES = EnumSet.of(RequestType.KEY_PAIR_GENERATOR,
       RequestType.KEY_FACTORY, RequestType.ALGORITHM_PARAMETERS,
-      RequestType.ALGORITHM_PARAMETER_GENERATOR);
+      RequestType.ALGORITHM_PARAMETER_GENERATOR, RequestType.KEY_PAIR_CLASS);
+
+  /** Sites that only describe a key: reported unless the method already reports where it comes from. */
+  private static final Set<RequestType> DESCRIPTIONS =
+      EnumSet.of(RequestType.PARAMETER_SPEC, RequestType.KEY_TYPE);
 
   @Override
   public RuleId id() {
@@ -46,8 +54,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
 
   @Override
   public String description() {
-    return "Quantum-vulnerable key pair, key factory or algorithm parameters (RSA, EC, DSA, DH, XDH, "
-        + "EdDSA)";
+    return "Quantum-vulnerable key pair, key factory, key specification, key type or algorithm "
+        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA)";
   }
 
   @Override
@@ -109,12 +117,24 @@ public final class PqcKeyMaterialRule extends AbstractRule {
         return super.visitMemberSelect(node, ctx);
       }
 
+      @Override
+      public Void visitTypeCast(TypeCastTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitTypeCast(node, ctx);
+      }
+
+      @Override
+      public Void visitInstanceOf(InstanceOfTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitInstanceOf(node, ctx);
+      }
+
       private void check(Tree node, RuleContext ctx) {
         TreePath path = getCurrentPath();
         PqcSites.match(path, ctx)
             .filter(request -> !request.vulnerable().isEmpty())
             .filter(request -> FACTORIES.contains(request.type())
-                || request.type() == RequestType.PARAMETER_SPEC
+                || DESCRIPTIONS.contains(request.type())
                     && !PqcSites.enclosingMethodContains(path, ctx,
                         other -> FACTORIES.contains(other.type()) && !other.vulnerable().isEmpty()))
             .ifPresent(request -> ctx.report(node,

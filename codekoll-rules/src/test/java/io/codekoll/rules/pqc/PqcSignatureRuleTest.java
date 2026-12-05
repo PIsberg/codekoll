@@ -127,4 +127,77 @@ class PqcSignatureRuleTest {
         }
         """);
   }
+
+  /** Bouncy Castle and Nimbus signers name the algorithm in the class (bcprov 1.87, Nimbus 10.11). */
+  @Test
+  void flagsLibrarySignerClassesAndBuilderNames() {
+    RuleTestHarness.assertFixture(rule, "P5", """
+        class P5 {
+          static class RSADigestSigner {}
+          static class PSSSigner {}
+          static class ECDSASigner {}
+          static class Ed25519Signer {}
+          static class SM2Signer {}
+          static class RSASSAVerifier {}
+          static class BcRSAContentSignerBuilder {}
+          static class MLDSASigner {}
+          static class MACSigner {}
+          static class JcaContentSignerBuilder {
+            JcaContentSignerBuilder(String algorithm) {}
+          }
+          void m() {
+            new RSADigestSigner(); // :: CK-PQC-SIGNATURE
+            new PSSSigner(); // :: CK-PQC-SIGNATURE
+            new ECDSASigner(); // :: CK-PQC-SIGNATURE
+            new Ed25519Signer(); // :: CK-PQC-SIGNATURE
+            new SM2Signer(); // :: CK-PQC-SIGNATURE
+            new RSASSAVerifier(); // :: CK-PQC-SIGNATURE
+            new BcRSAContentSignerBuilder(); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("SHA256withRSA"); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("ML-DSA-65");
+            new MLDSASigner();
+            new MACSigner();
+          }
+        }
+        """);
+  }
+
+  @Test
+  void followsEffectivelyFinalLocalNames() {
+    RuleTestHarness.assertFixture(rule, "P6", """
+        import java.security.Signature;
+        class P6 {
+          void m() throws Exception {
+            String algorithm = "SHA256withECDSA";
+            Signature.getInstance(algorithm); // :: CK-PQC-SIGNATURE
+          }
+        }
+        """);
+  }
+
+  @Test
+  void adviceFollowsTheSite() {
+    var messages = RuleTestHarness.run(rule, "M2", """
+        import java.security.Signature;
+        import javax.net.ssl.SSLParameters;
+        import javax.xml.crypto.dsig.SignatureMethod;
+        import javax.xml.crypto.dsig.XMLSignatureFactory;
+        class M2 {
+          static final class JWSAlgorithm {
+            static final String ES256 = "ES256";
+          }
+          Object m(XMLSignatureFactory xml, SSLParameters params) throws Exception {
+            Signature.getInstance("SHA256withRSA");
+            params.setSignatureSchemes(new String[] {"ed25519"});
+            xml.newSignatureMethod(SignatureMethod.RSA_SHA256, null);
+            return JWSAlgorithm.ES256;
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(messages.size() == 4, messages::toString);
+    assertTrue(messages.get(0).contains("Signature.getInstance(\"ML-DSA-65\")"), messages.get(0));
+    assertTrue(messages.get(1).contains("certificates"), messages.get(1));
+    assertTrue(messages.get(2).contains("SignatureMethod"), messages.get(2));
+    assertTrue(messages.get(3).contains("RFC 9964"), messages.get(3));
+  }
 }

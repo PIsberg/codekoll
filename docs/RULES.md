@@ -182,9 +182,9 @@ Generated from rule metadata — 133 rules.
 
 | Rule | Severity | What is wrong |
 |------|----------|---------------|
-| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical TLS groups and suites) |
-| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA) |
-| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature schemes; XML signature methods) |
+| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical TLS groups and suites, JWE key management, Bouncy Castle and Nimbus classes) |
+| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory, key specification, key type or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA) |
+| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers) |
 
 ## dead-code (4)
 

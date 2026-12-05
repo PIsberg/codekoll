@@ -1,7 +1,11 @@
 package io.codekoll.rules.pqc;
 
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BindingPatternTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -9,6 +13,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
@@ -21,6 +26,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
@@ -29,8 +35,10 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Recognises places where code selects an algorithm: JCA/JCE factory calls, parameter
- * specifications, TLS configuration and XML signature methods. Only names that are compile-time
- * constants are considered; a name held in a variable is not guessed at.
+ * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
+ * signature methods, JOSE constants and library classes that name their algorithm. Only names that
+ * are compile-time constants, or effectively final locals initialised with one, are considered; a
+ * name computed at runtime is not guessed at.
  */
 final class PqcSites {
 
@@ -49,6 +57,14 @@ final class PqcSites {
 
     List<String> vulnerableNames() {
       return vulnerable().stream().map(Named::written).toList();
+    }
+
+    /** Family of the first vulnerable name, which picks the advice; RSA when there is none. */
+    Family family() {
+      return vulnerable().stream()
+          .map(named -> ((Vulnerable) named.classification()).family())
+          .findFirst()
+          .orElse(Family.RSA);
     }
 
     /** Role of the first vulnerable name; sites mixing roles do not exist in the site table. */
@@ -108,19 +124,79 @@ final class PqcSites {
 
   private static final List<String> SPEC_SIMPLE_NAMES = List.of("NamedParameterSpec",
       "ECGenParameterSpec", "ECParameterSpec", "RSAKeyGenParameterSpec", "DSAParameterSpec",
-      "DHParameterSpec", "DHGenParameterSpec");
+      "DHParameterSpec", "DHGenParameterSpec", "RSAPublicKeySpec", "RSAPrivateKeySpec",
+      "RSAPrivateCrtKeySpec", "RSAMultiPrimePrivateCrtKeySpec", "ECPublicKeySpec", "ECPrivateKeySpec",
+      "XECPublicKeySpec", "XECPrivateKeySpec", "EdECPublicKeySpec", "EdECPrivateKeySpec",
+      "DSAPublicKeySpec", "DSAPrivateKeySpec", "DHPublicKeySpec", "DHPrivateKeySpec");
+
+  /** BC PKIX's JCA signer builder takes a JCA name: {@code new JcaContentSignerBuilder("SHA256withRSA")}. */
+  private static final String JCA_CONTENT_SIGNER_BUILDER = "JcaContentSignerBuilder";
+
+  /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
+  private static final String NIMBUS_PACKAGE = "com.nimbusds.";
 
   private static final Vulnerable EC_PARAMETERS = new Vulnerable(Family.EC, Role.KEY_MATERIAL, "EC");
   private static final Vulnerable DH_PARAMETERS =
       new Vulnerable(Family.DH, Role.KEY_ESTABLISHMENT, "DiffieHellman");
 
-  private static final Map<String, Vulnerable> PARAMETER_SPECS = Map.of(
-      "java.security.spec.ECGenParameterSpec", EC_PARAMETERS,
-      "java.security.spec.ECParameterSpec", EC_PARAMETERS,
-      "java.security.spec.RSAKeyGenParameterSpec", new Vulnerable(Family.RSA, Role.KEY_MATERIAL, "RSA"),
-      "java.security.spec.DSAParameterSpec", new Vulnerable(Family.DSA, Role.SIGNATURE, "DSA"),
-      "javax.crypto.spec.DHParameterSpec", DH_PARAMETERS,
-      "javax.crypto.spec.DHGenParameterSpec", DH_PARAMETERS);
+  private static final Vulnerable RSA_KEY = new Vulnerable(Family.RSA, Role.KEY_MATERIAL, "RSA");
+  private static final Vulnerable DSA_KEY = new Vulnerable(Family.DSA, Role.SIGNATURE, "DSA");
+  private static final Vulnerable XDH_KEY = new Vulnerable(Family.XDH, Role.KEY_ESTABLISHMENT, "XDH");
+  private static final Vulnerable EDDSA_KEY = new Vulnerable(Family.EDDSA, Role.SIGNATURE, "EdDSA");
+
+  /** Parameter and key specifications; each can only describe a key of its own family. */
+  private static final Map<String, Vulnerable> PARAMETER_SPECS = Map.ofEntries(
+      Map.entry("java.security.spec.ECGenParameterSpec", EC_PARAMETERS),
+      Map.entry("java.security.spec.ECParameterSpec", EC_PARAMETERS),
+      Map.entry("java.security.spec.RSAKeyGenParameterSpec", RSA_KEY),
+      Map.entry("java.security.spec.DSAParameterSpec", DSA_KEY),
+      Map.entry("javax.crypto.spec.DHParameterSpec", DH_PARAMETERS),
+      Map.entry("javax.crypto.spec.DHGenParameterSpec", DH_PARAMETERS),
+      Map.entry("java.security.spec.RSAPublicKeySpec", RSA_KEY),
+      Map.entry("java.security.spec.RSAPrivateKeySpec", RSA_KEY),
+      Map.entry("java.security.spec.RSAPrivateCrtKeySpec", RSA_KEY),
+      Map.entry("java.security.spec.RSAMultiPrimePrivateCrtKeySpec", RSA_KEY),
+      Map.entry("java.security.spec.ECPublicKeySpec", EC_PARAMETERS),
+      Map.entry("java.security.spec.ECPrivateKeySpec", EC_PARAMETERS),
+      Map.entry("java.security.spec.XECPublicKeySpec", XDH_KEY),
+      Map.entry("java.security.spec.XECPrivateKeySpec", XDH_KEY),
+      Map.entry("java.security.spec.EdECPublicKeySpec", EDDSA_KEY),
+      Map.entry("java.security.spec.EdECPrivateKeySpec", EDDSA_KEY),
+      Map.entry("java.security.spec.DSAPublicKeySpec", DSA_KEY),
+      Map.entry("java.security.spec.DSAPrivateKeySpec", DSA_KEY),
+      Map.entry("javax.crypto.spec.DHPublicKeySpec", DH_PARAMETERS),
+      Map.entry("javax.crypto.spec.DHPrivateKeySpec", DH_PARAMETERS));
+
+  /** Algorithm-specific key interfaces: a cast or type test to one ties the code to its family. */
+  private static final Map<String, Vulnerable> KEY_TYPES = Map.ofEntries(
+      Map.entry("java.security.interfaces.RSAKey", RSA_KEY),
+      Map.entry("java.security.interfaces.RSAPublicKey", RSA_KEY),
+      Map.entry("java.security.interfaces.RSAPrivateKey", RSA_KEY),
+      Map.entry("java.security.interfaces.RSAPrivateCrtKey", RSA_KEY),
+      Map.entry("java.security.interfaces.RSAMultiPrimePrivateCrtKey", RSA_KEY),
+      Map.entry("java.security.interfaces.ECKey", EC_PARAMETERS),
+      Map.entry("java.security.interfaces.ECPublicKey", EC_PARAMETERS),
+      Map.entry("java.security.interfaces.ECPrivateKey", EC_PARAMETERS),
+      Map.entry("java.security.interfaces.XECKey", XDH_KEY),
+      Map.entry("java.security.interfaces.XECPublicKey", XDH_KEY),
+      Map.entry("java.security.interfaces.XECPrivateKey", XDH_KEY),
+      Map.entry("java.security.interfaces.EdECKey", EDDSA_KEY),
+      Map.entry("java.security.interfaces.EdECPublicKey", EDDSA_KEY),
+      Map.entry("java.security.interfaces.EdECPrivateKey", EDDSA_KEY),
+      Map.entry("java.security.interfaces.DSAKey", DSA_KEY),
+      Map.entry("java.security.interfaces.DSAPublicKey", DSA_KEY),
+      Map.entry("java.security.interfaces.DSAPrivateKey", DSA_KEY),
+      Map.entry("javax.crypto.interfaces.DHKey", DH_PARAMETERS),
+      Map.entry("javax.crypto.interfaces.DHPublicKey", DH_PARAMETERS),
+      Map.entry("javax.crypto.interfaces.DHPrivateKey", DH_PARAMETERS));
+
+  /** Simple names of {@link #KEY_TYPES}, checked before any type is resolved. */
+  private static final List<String> KEY_TYPE_SIMPLE_NAMES = KEY_TYPES.keySet().stream()
+      .map(fqn -> fqn.substring(fqn.lastIndexOf('.') + 1))
+      .toList();
+
+  /** How many effectively final locals deep a name is followed ({@code a = b; b = "RSA"}). */
+  private static final int MAX_LOCAL_DEPTH = 4;
 
   private PqcSites() {}
 
@@ -135,6 +211,16 @@ final class PqcSites {
     }
     if (leaf instanceof MemberSelectTree select) {
       return matchConstant(path, select, ctx);
+    }
+    if (leaf instanceof TypeCastTree cast) {
+      return matchKeyType(path, cast, cast.getType(), ctx);
+    }
+    if (leaf instanceof InstanceOfTree test) {
+      Tree type = test.getType();
+      if (type == null && test.getPattern() instanceof BindingPatternTree binding) {
+        type = binding.getVariable().getType();
+      }
+      return type == null ? Optional.empty() : matchKeyType(path, test, type, ctx);
     }
     return Optional.empty();
   }
@@ -156,6 +242,14 @@ final class PqcSites {
           found.set(true);
         }
         return super.visitMethodInvocation(node, unused);
+      }
+
+      @Override
+      public Void visitNewClass(NewClassTree node, Void unused) {
+        if (!found.get() && match(getCurrentPath(), ctx).filter(test).isPresent()) {
+          found.set(true);
+        }
+        return super.visitNewClass(node, unused);
       }
     }.scan(method, null);
     return found.get();
@@ -228,8 +322,11 @@ final class PqcSites {
     Tree created = creation.getIdentifier();
     Name simpleName = created instanceof MemberSelectTree qualified ? qualified.getIdentifier()
         : created instanceof IdentifierTree plain ? plain.getName() : null;
-    if (simpleName == null || !isOneOf(simpleName, SPEC_SIMPLE_NAMES)) {
+    if (simpleName == null) {
       return Optional.empty();
+    }
+    if (!isOneOf(simpleName, SPEC_SIMPLE_NAMES)) {
+      return matchLibraryClass(path, creation, simpleName, ctx);
     }
     String type = ctx.qualifiedNameOf(ctx.typeOf(path));
     if (NAMED_PARAMETER_SPEC.equals(type)) {
@@ -249,6 +346,43 @@ final class PqcSites {
     }
     return Optional.of(new Request(creation, RequestType.PARAMETER_SPEC,
         List.of(new Named(written, family))));
+  }
+
+  /**
+   * A library class that names its algorithm, matched by simple name as JOSE constants are: the
+   * analyzed project has Bouncy Castle or Nimbus on its classpath, codekoll does not.
+   */
+  private static Optional<Request> matchLibraryClass(TreePath path, NewClassTree creation, Name simpleName,
+      RuleContext ctx) {
+    if (simpleName.contentEquals(JCA_CONTENT_SIGNER_BUILDER)) {
+      return creation.getArguments().size() == 1
+          ? request(creation, RequestType.SIGNATURE,
+              single(new TreePath(path, creation.getArguments().get(0)), ctx))
+          : Optional.empty();
+    }
+    String name = simpleName.toString();
+    return PqcCatalog.classifyClass(name).map(entry -> {
+      RequestType type = entry.type();
+      if (type == RequestType.SIGNER_CLASS
+          && ctx.qualifiedNameOf(ctx.typeOf(path)).startsWith(NIMBUS_PACKAGE)) {
+        type = RequestType.JOSE_SIGNER_CLASS;
+      }
+      return new Request(creation, type, List.of(new Named(name, entry.classification())));
+    });
+  }
+
+  /** {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}. */
+  private static Optional<Request> matchKeyType(TreePath path, Tree site, Tree typeTree, RuleContext ctx) {
+    Name simpleName = typeTree instanceof MemberSelectTree qualified ? qualified.getIdentifier()
+        : typeTree instanceof IdentifierTree plain ? plain.getName() : null;
+    if (simpleName == null || !isOneOf(simpleName, KEY_TYPE_SIMPLE_NAMES)) {
+      return Optional.empty();
+    }
+    Vulnerable family = KEY_TYPES.get(ctx.qualifiedNameOf(ctx.typeOf(new TreePath(path, typeTree))));
+    return family == null
+        ? Optional.empty()
+        : Optional.of(new Request(site, RequestType.KEY_TYPE,
+            List.of(new Named(family.canonicalName(), family))));
   }
 
   private static Optional<Request> matchConstant(TreePath path, MemberSelectTree select, RuleContext ctx) {
@@ -332,17 +466,73 @@ final class PqcSites {
   }
 
   private static @Nullable String constantString(TreePath arg, RuleContext ctx) {
+    return constantString(arg, ctx, 0);
+  }
+
+  private static @Nullable String constantString(TreePath arg, RuleContext ctx, int depth) {
     Tree leaf = arg.getLeaf();
     if (leaf instanceof LiteralTree literal && literal.getValue() instanceof String s) {
       return s;
     }
     if (leaf instanceof IdentifierTree || leaf instanceof MemberSelectTree) {
-      if (ctx.trees().getElement(arg) instanceof VariableElement variable
-          && variable.getConstantValue() instanceof String s) {
-        return s;
+      if (ctx.trees().getElement(arg) instanceof VariableElement variable) {
+        if (variable.getConstantValue() instanceof String s) {
+          return s;
+        }
+        if (leaf instanceof IdentifierTree && variable.getKind() == ElementKind.LOCAL_VARIABLE
+            && depth < MAX_LOCAL_DEPTH) {
+          @Nullable TreePath initializer = effectivelyFinalInitializer(arg, variable, ctx);
+          return initializer == null ? null : constantString(initializer, ctx, depth + 1);
+        }
       }
     }
     return null;
+  }
+
+  /**
+   * The initializer of a local declared in the method enclosing {@code use}, or null when it has
+   * none or is assigned again anywhere in that method (then it is not effectively final).
+   */
+  private static @Nullable TreePath effectivelyFinalInitializer(TreePath use, VariableElement local,
+      RuleContext ctx) {
+    TreePath method = use;
+    while (method != null && !(method.getLeaf() instanceof MethodTree)) {
+      method = method.getParentPath();
+    }
+    if (method == null) {
+      return null;
+    }
+    List<TreePath> initializers = new ArrayList<>();
+    AtomicBoolean reassigned = new AtomicBoolean();
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree node, Void unused) {
+        if (node.getInitializer() != null && local.equals(ctx.trees().getElement(getCurrentPath()))) {
+          initializers.add(new TreePath(getCurrentPath(), node.getInitializer()));
+        }
+        return super.visitVariable(node, unused);
+      }
+
+      @Override
+      public Void visitAssignment(AssignmentTree node, Void unused) {
+        checkTarget(node.getVariable());
+        return super.visitAssignment(node, unused);
+      }
+
+      @Override
+      public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
+        checkTarget(node.getVariable());
+        return super.visitCompoundAssignment(node, unused);
+      }
+
+      private void checkTarget(ExpressionTree target) {
+        if (target instanceof IdentifierTree
+            && local.equals(ctx.trees().getElement(new TreePath(getCurrentPath(), target)))) {
+          reassigned.set(true);
+        }
+      }
+    }.scan(method, null);
+    return reassigned.get() || initializers.size() != 1 ? null : initializers.get(0);
   }
 
   /** Constant elements of an inline array, or of a final array variable declared in this unit. */

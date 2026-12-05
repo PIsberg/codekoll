@@ -18,5 +18,19 @@ enum RequestType {
   /** A JOSE/JWT library's signature algorithm constant, for example {@code RS256}. */
   JOSE_SIGNATURE,
   /** A JOSE/JWT library's key-management algorithm constant, for example {@code RSA-OAEP-256}. */
-  JOSE_KEY_MANAGEMENT
+  JOSE_KEY_MANAGEMENT,
+  /** A library class that agrees on a key, for example Bouncy Castle's {@code X25519Agreement}. */
+  AGREEMENT_CLASS,
+  /** A library class that encrypts or encapsulates, for example Bouncy Castle's {@code RSAEngine}. */
+  CIPHER_CLASS,
+  /** A JOSE library's JWE encrypter or decrypter, for example Nimbus' {@code RSAEncrypter}. */
+  JOSE_ENCRYPTER_CLASS,
+  /** A library class that signs or verifies, for example Bouncy Castle's {@code ECDSASigner}. */
+  SIGNER_CLASS,
+  /** A JOSE library's JWS signer or verifier, for example Nimbus' {@code RSASSASigner}. */
+  JOSE_SIGNER_CLASS,
+  /** A library class that generates keys, for example Bouncy Castle's {@code RSAKeyPairGenerator}. */
+  KEY_PAIR_CLASS,
+  /** A cast or type test to an algorithm-specific key interface, for example {@code RSAPublicKey}. */
+  KEY_TYPE
 }

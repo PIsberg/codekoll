@@ -111,6 +111,26 @@ final class PqcCatalog {
     return Optional.empty();
   }
 
+  /** Catalog sections for library classes, in lookup order; a class name appears in at most one. */
+  private static final List<RequestType> CLASS_TYPES = List.of(RequestType.CIPHER_CLASS,
+      RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS, RequestType.SIGNER_CLASS,
+      RequestType.JOSE_SIGNER_CLASS, RequestType.KEY_PAIR_CLASS);
+
+  /** A library class with a catalog entry, and the section it was found in. */
+  record ClassEntry(RequestType type, Classification classification) {}
+
+  /** The catalog entry for a library class's simple name, or empty when it is not listed. */
+  static Optional<ClassEntry> classifyClass(String simpleName) {
+    String key = simpleName.toUpperCase(Locale.ROOT);
+    for (RequestType type : CLASS_TYPES) {
+      Classification entry = TABLE.getOrDefault(type, Map.of()).get(key);
+      if (entry != null) {
+        return Optional.of(new ClassEntry(type, entry));
+      }
+    }
+    return Optional.empty();
+  }
+
   /** Upper-cased names with an explicit entry for {@code type}. */
   static Set<String> names(RequestType type) {
     return Collections.unmodifiableSet(TABLE.getOrDefault(type, Map.of()).keySet());
