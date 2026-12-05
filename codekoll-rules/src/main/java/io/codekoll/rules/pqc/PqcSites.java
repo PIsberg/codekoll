@@ -20,6 +20,7 @@ import io.codekoll.rules.pqc.Classification.Vulnerable;
 import io.codekoll.rules.support.RuleContext;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -246,7 +247,11 @@ final class PqcSites {
       .map(fqn -> fqn.substring(fqn.lastIndexOf('.') + 1))
       .toList();
 
-  /** How many effectively final locals deep a name is followed ({@code a = b; b = "RSA"}). */
+  /**
+   * How many effectively final locals deep a value is followed: a name back to its constant
+   * ({@code a = b; b = "RSA"}), and an engine forward to the signer it reaches ({@link
+   * #onlyReachesSigners}).
+   */
   private static final int MAX_LOCAL_DEPTH = 4;
 
   private PqcSites() {}
@@ -305,12 +310,62 @@ final class PqcSites {
   }
 
   /**
-   * Whether the creation at {@code path} is a constructor argument of a library signer, directly or
-   * through wrapping constructors: {@code new PSSSigner(new RSAEngine(), digest, 32)},
-   * {@code new GenericSigner(new PKCS1Encoding(new RSAEngine()), digest)}. The engine is then the
-   * signer's primitive and encrypts nothing.
+   * Whether the creation at {@code path} only ever reaches library signers, so the engine it creates
+   * is a signer's primitive and encrypts nothing. It does when it is a constructor argument of a
+   * signer ({@link #isSignerArgument}), or when it initialises an effectively final local, directly
+   * or wrapped in constructors, and every use of that local does the same:
+   * {@code RSAEngine engine = new RSAEngine(); return new PSSSigner(engine, 32);}. Locals are followed
+   * {@link #MAX_LOCAL_DEPTH} deep; a field, a reassigned or unused local, or any other use (a method
+   * argument, a return, a wrapper that is not a signer) does not count.
    */
-  static boolean isSignerArgument(TreePath path) {
+  static boolean onlyReachesSigners(TreePath path, RuleContext ctx) {
+    return onlyReachesSigners(path, ctx, 0);
+  }
+
+  private static boolean onlyReachesSigners(TreePath path, RuleContext ctx, int depth) {
+    if (isSignerArgument(path)) {
+      return true;
+    }
+    if (depth >= MAX_LOCAL_DEPTH) {
+      return false;
+    }
+    TreePath outer = path;
+    for (TreePath parent = path.getParentPath(); parent != null
+        && parent.getLeaf() instanceof NewClassTree wrapper
+        && wrapper.getArguments().contains(outer.getLeaf()); parent = parent.getParentPath()) {
+      outer = parent;
+    }
+    @Nullable TreePath declaration = outer.getParentPath();
+    if (declaration == null || !(declaration.getLeaf() instanceof VariableTree variable)
+        || !outer.getLeaf().equals(variable.getInitializer())
+        || !(ctx.trees().getElement(declaration) instanceof VariableElement local)
+        || local.getKind() != ElementKind.LOCAL_VARIABLE) {
+      return false;
+    }
+    // A local's scope ends with the block, case, loop or try that declares it, also in an
+    // initializer block or a lambda outside any method.
+    @Nullable TreePath scope = declaration.getParentPath();
+    if (scope == null) {
+      return false;
+    }
+    LocalScan scan = LocalScan.within(scope, local, ctx);
+    if (scan.reassigned() || scan.reads().isEmpty()) {
+      return false;
+    }
+    for (TreePath read : scan.reads()) {
+      if (!onlyReachesSigners(read, ctx, depth + 1)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether the expression at {@code path} is a constructor argument of a library signer, directly
+   * or through wrapping constructors: {@code new PSSSigner(new RSAEngine(), digest, 32)},
+   * {@code new GenericSigner(new PKCS1Encoding(new RSAEngine()), digest)}.
+   */
+  private static boolean isSignerArgument(TreePath path) {
     Tree argument = path.getLeaf();
     for (TreePath parent = path.getParentPath(); parent != null
         && parent.getLeaf() instanceof NewClassTree creation
@@ -575,37 +630,69 @@ final class PqcSites {
     if (method == null) {
       return null;
     }
-    List<TreePath> initializers = new ArrayList<>();
-    AtomicBoolean reassigned = new AtomicBoolean();
-    new TreePathScanner<Void, Void>() {
-      @Override
-      public Void visitVariable(VariableTree node, Void unused) {
-        if (node.getInitializer() != null && local.equals(ctx.trees().getElement(getCurrentPath()))) {
-          initializers.add(new TreePath(getCurrentPath(), node.getInitializer()));
+    LocalScan scan = LocalScan.within(method, local, ctx);
+    return scan.reassigned() || scan.initializers().size() != 1 ? null : scan.initializers().get(0);
+  }
+
+  /**
+   * What a scan of the tree at a root finds about one local: the initializer of its declaration
+   * (none when it is declared without one or outside the root), every read, and whether it is
+   * assigned. Complete only when the root contains the local's whole scope. A local is effectively
+   * final when it has an initializer and is never assigned.
+   */
+  private record LocalScan(List<TreePath> initializers, List<TreePath> reads, boolean reassigned) {
+
+    static LocalScan within(TreePath root, VariableElement local, RuleContext ctx) {
+      Name name = local.getSimpleName();
+      List<TreePath> initializers = new ArrayList<>();
+      List<TreePath> reads = new ArrayList<>();
+      Set<Tree> targets = new HashSet<>();
+      AtomicBoolean reassigned = new AtomicBoolean();
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitVariable(VariableTree node, Void unused) {
+          if (node.getInitializer() != null && node.getName().contentEquals(name)
+              && local.equals(ctx.trees().getElement(getCurrentPath()))) {
+            initializers.add(new TreePath(getCurrentPath(), node.getInitializer()));
+          }
+          return super.visitVariable(node, unused);
         }
-        return super.visitVariable(node, unused);
-      }
 
-      @Override
-      public Void visitAssignment(AssignmentTree node, Void unused) {
-        checkTarget(node.getVariable());
-        return super.visitAssignment(node, unused);
-      }
-
-      @Override
-      public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
-        checkTarget(node.getVariable());
-        return super.visitCompoundAssignment(node, unused);
-      }
-
-      private void checkTarget(ExpressionTree target) {
-        if (target instanceof IdentifierTree
-            && local.equals(ctx.trees().getElement(new TreePath(getCurrentPath(), target)))) {
-          reassigned.set(true);
+        @Override
+        public Void visitAssignment(AssignmentTree node, Void unused) {
+          checkTarget(node.getVariable());
+          return super.visitAssignment(node, unused);
         }
-      }
-    }.scan(method, null);
-    return reassigned.get() || initializers.size() != 1 ? null : initializers.get(0);
+
+        @Override
+        public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
+          checkTarget(node.getVariable());
+          return super.visitCompoundAssignment(node, unused);
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree node, Void unused) {
+          if (!targets.contains(node) && isLocal(getCurrentPath(), node)) {
+            reads.add(getCurrentPath());
+          }
+          return super.visitIdentifier(node, unused);
+        }
+
+        private void checkTarget(ExpressionTree target) {
+          if (target instanceof IdentifierTree identifier
+              && isLocal(new TreePath(getCurrentPath(), target), identifier)) {
+            targets.add(target);
+            reassigned.set(true);
+          }
+        }
+
+        private boolean isLocal(TreePath path, IdentifierTree identifier) {
+          return identifier.getName().contentEquals(name)
+              && local.equals(ctx.trees().getElement(path));
+        }
+      }.scan(root, null);
+      return new LocalScan(initializers, reads, reassigned.get());
+    }
   }
 
   /** Constant elements of an inline array, or of a final array variable declared in this unit. */

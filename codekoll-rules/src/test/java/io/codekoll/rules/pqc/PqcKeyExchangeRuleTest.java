@@ -420,6 +420,176 @@ class PqcKeyExchangeRuleTest {
         """);
   }
 
+  /**
+   * An engine held in a local reaches the signer the same way (#153): every use of the local is a
+   * signer's constructor argument, directly or through an encoding held in another local.
+   */
+  @Test
+  void doesNotReportAnRsaPrimitiveHandedToASignerThroughALocal() {
+    RuleTestHarness.assertFixture(rule, "N10", """
+        class N10 {
+          static class RSAEngine {
+            void init(boolean forEncryption, Object key) {}
+          }
+          static class PKCS1Encoding {
+            PKCS1Encoding(Object cipher) {}
+          }
+          static class PSSSigner {
+            PSSSigner(Object cipher, int saltLength) {}
+          }
+          static class GenericSigner {
+            GenericSigner(Object cipher) {}
+          }
+          Object sign() {
+            RSAEngine engine = new RSAEngine();
+            return new PSSSigner(engine, 32);
+          }
+          Object signTwice(boolean pss) {
+            var engine = new RSAEngine();
+            return pss ? new PSSSigner(engine, 32) : new GenericSigner(engine);
+          }
+          Object signEncoded() {
+            RSAEngine engine = new RSAEngine();
+            PKCS1Encoding encoding = new PKCS1Encoding(engine);
+            return new GenericSigner(encoding);
+          }
+          Object signEncodedInline() {
+            PKCS1Encoding encoding = new PKCS1Encoding(new RSAEngine());
+            return new GenericSigner(encoding);
+          }
+          Object signInLambda() {
+            java.util.function.Supplier<Object> signer = () -> {
+              RSAEngine engine = new RSAEngine();
+              return new PSSSigner(engine, 32);
+            };
+            return signer.get();
+          }
+          Object fourLocalsDeep() {
+            RSAEngine engine = new RSAEngine();
+            PKCS1Encoding first = new PKCS1Encoding(engine);
+            PKCS1Encoding second = new PKCS1Encoding(first);
+            PKCS1Encoding third = new PKCS1Encoding(second);
+            return new GenericSigner(third);
+          }
+          Object shadowedInAnAnonymousClass() {
+            RSAEngine engine = new RSAEngine();
+            Object signer = new PSSSigner(engine, 32);
+            Runnable other = new Runnable() {
+              @Override
+              public void run() {
+                RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+                engine.init(true, null);
+              }
+            };
+            other.run();
+            return signer;
+          }
+          static final Object STATIC_SIGNER;
+          static {
+            RSAEngine engine = new RSAEngine();
+            STATIC_SIGNER = new PSSSigner(engine, 32);
+          }
+        }
+        """);
+  }
+
+  /**
+   * Any other use keeps the finding: the engine may encrypt. Fields stay reported because the rules
+   * are method-local, and so do a reassigned local, one that is never used, and one followed more
+   * than four locals deep.
+   */
+  @Test
+  void reportsAnRsaPrimitiveInALocalWithAnyUseBesidesASigner() {
+    RuleTestHarness.assertFixture(rule, "P10", """
+        class P10 {
+          static class RSAEngine {
+            void init(boolean forEncryption, Object key) {}
+          }
+          static class OAEPEncoding {
+            OAEPEncoding(Object cipher) {}
+          }
+          static class PKCS1Encoding {
+            PKCS1Encoding(Object cipher) {}
+            void init(boolean forEncryption, Object key) {}
+          }
+          static class PSSSigner {
+            PSSSigner(Object cipher, int saltLength) {}
+          }
+          static class GenericSigner {
+            GenericSigner(Object cipher) {}
+          }
+          private final RSAEngine field = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+          Object sameNameInSiblingScopes(boolean sign) {
+            if (sign) {
+              RSAEngine engine = new RSAEngine();
+              return new PSSSigner(engine, 32);
+            } else {
+              RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+              engine.init(true, null);
+              return engine;
+            }
+          }
+          Object initialisedForEncryption() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            engine.init(true, null);
+            return new PSSSigner(engine, 32);
+          }
+          Object encodingUsedBesidesTheSigner() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            PKCS1Encoding encoding = new PKCS1Encoding(engine);
+            encoding.init(true, null);
+            return new GenericSigner(encoding);
+          }
+          Object capturedByALambda() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            Runnable encrypt = () -> engine.init(true, null);
+            encrypt.run();
+            return new PSSSigner(engine, 32);
+          }
+          Object passedToAMethod() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            keep(engine);
+            return new PSSSigner(engine, 32);
+          }
+          Object aliased() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            RSAEngine alias = engine;
+            alias.init(true, null);
+            return new PSSSigner(engine, 32);
+          }
+          Object fiveLocalsDeep() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            PKCS1Encoding first = new PKCS1Encoding(engine);
+            PKCS1Encoding second = new PKCS1Encoding(first);
+            PKCS1Encoding third = new PKCS1Encoding(second);
+            PKCS1Encoding fourth = new PKCS1Encoding(third);
+            return new GenericSigner(fourth);
+          }
+          static void keep(Object o) {}
+          Object[] signAndEncrypt() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            return new Object[] {new PSSSigner(engine, 32), new OAEPEncoding(engine)};
+          }
+          Object signAndReturn() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            new PSSSigner(engine, 32);
+            return engine;
+          }
+          Object reassigned() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            return new PSSSigner(engine, 32);
+          }
+          void unused() {
+            RSAEngine engine = new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+          }
+          Object signField() {
+            return new PSSSigner(field, 32);
+          }
+        }
+        """);
+  }
+
   /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
   @Test
   void treatsLibraryKemClassesAsKems() {
