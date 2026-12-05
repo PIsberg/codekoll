@@ -127,4 +127,150 @@ class PqcSignatureRuleTest {
         }
         """);
   }
+
+  /** Bouncy Castle and Nimbus signers name the algorithm in the class (bcprov 1.87, Nimbus 10.11). */
+  @Test
+  void flagsLibrarySignerClassesAndBuilderNames() {
+    RuleTestHarness.assertFixture(rule, "P5", """
+        class P5 {
+          static class RSADigestSigner {}
+          static class PSSSigner {}
+          static class ECDSASigner {}
+          static class Ed25519Signer {}
+          static class SM2Signer {}
+          static class RSASSAVerifier {}
+          static class BcRSAContentSignerBuilder {}
+          static class MLDSASigner {}
+          static class MACSigner {}
+          static class JcaContentSignerBuilder {
+            JcaContentSignerBuilder(String algorithm) {}
+          }
+          void m() {
+            new RSADigestSigner(); // :: CK-PQC-SIGNATURE
+            new PSSSigner(); // :: CK-PQC-SIGNATURE
+            new ECDSASigner(); // :: CK-PQC-SIGNATURE
+            new Ed25519Signer(); // :: CK-PQC-SIGNATURE
+            new SM2Signer(); // :: CK-PQC-SIGNATURE
+            new RSASSAVerifier(); // :: CK-PQC-SIGNATURE
+            new BcRSAContentSignerBuilder(); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("SHA256withRSA"); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("ML-DSA-65");
+            new MLDSASigner();
+            new MACSigner();
+          }
+        }
+        """);
+  }
+
+  @Test
+  void followsEffectivelyFinalLocalNames() {
+    RuleTestHarness.assertFixture(rule, "P6", """
+        import java.security.Signature;
+        class P6 {
+          void m() throws Exception {
+            String algorithm = "SHA256withECDSA";
+            Signature.getInstance(algorithm); // :: CK-PQC-SIGNATURE
+          }
+        }
+        """);
+  }
+
+  @Test
+  void adviceFollowsTheSite() {
+    var messages = RuleTestHarness.run(rule, "M2", """
+        import java.security.Signature;
+        import javax.net.ssl.SSLParameters;
+        import javax.xml.crypto.dsig.SignatureMethod;
+        import javax.xml.crypto.dsig.XMLSignatureFactory;
+        class M2 {
+          static final class JWSAlgorithm {
+            static final String ES256 = "ES256";
+          }
+          Object m(XMLSignatureFactory xml, SSLParameters params) throws Exception {
+            Signature.getInstance("SHA256withRSA");
+            params.setSignatureSchemes(new String[] {"ed25519"});
+            xml.newSignatureMethod(SignatureMethod.RSA_SHA256, null);
+            return JWSAlgorithm.ES256;
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(messages.size() == 4, messages::toString);
+    assertTrue(messages.get(0).contains("Signature.getInstance(\"ML-DSA-65\")"), messages.get(0));
+    assertTrue(messages.get(1).contains("certificates"), messages.get(1));
+    assertTrue(messages.get(2).contains("SignatureMethod"), messages.get(2));
+    assertTrue(messages.get(3).contains("RFC 9964"), messages.get(3));
+  }
+
+  /**
+   * Four of the five JcaContentSignerBuilder constructors in bcpkix 1.87 take a second argument;
+   * {@code (String, AlgorithmParameterSpec)} is how RSASSA-PSS is requested.
+   */
+  @Test
+  void flagsSignerBuilderNamesWhateverTheConstructorArity() {
+    RuleTestHarness.assertFixture(rule, "P7", """
+        class P7 {
+          static class JcaContentSignerBuilder {
+            JcaContentSignerBuilder(String algorithm) {}
+            JcaContentSignerBuilder(String algorithm, Object parameters) {}
+          }
+          void m(Object pss) {
+            new JcaContentSignerBuilder("RSASSA-PSS", pss); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("SHA256withECDSA", null); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("ML-DSA-65", pss);
+          }
+        }
+        """);
+  }
+
+  /** The verify side of the Bouncy Castle PKIX builders, and the signers that wrap an RSA engine. */
+  @Test
+  void flagsVerifierBuildersAndEngineWrappingSigners() {
+    RuleTestHarness.assertFixture(rule, "P8", """
+        class P8 {
+          static class BcRSAContentVerifierProviderBuilder {}
+          static class BcECContentVerifierProviderBuilder {}
+          static class BcDSAContentVerifierProviderBuilder {}
+          static class BcEdDSAContentVerifierProviderBuilder {}
+          static class X931Signer {}
+          static class GenericSigner {}
+          static class BcHssLmsContentVerifierProviderBuilder {}
+          void m() {
+            new BcRSAContentVerifierProviderBuilder(); // :: CK-PQC-SIGNATURE
+            new BcECContentVerifierProviderBuilder(); // :: CK-PQC-SIGNATURE
+            new BcDSAContentVerifierProviderBuilder(); // :: CK-PQC-SIGNATURE
+            new BcEdDSAContentVerifierProviderBuilder(); // :: CK-PQC-SIGNATURE
+            new X931Signer(); // :: CK-PQC-SIGNATURE
+            new GenericSigner(); // :: CK-PQC-SIGNATURE
+            new BcHssLmsContentVerifierProviderBuilder();
+          }
+        }
+        """);
+  }
+
+  /** ECDSASigner and Ed25519Signer exist in Bouncy Castle and in Nimbus: the package picks the advice. */
+  @Test
+  void signersBothLibrariesDefineGetTheAdviceOfTheirPackage() {
+    var nimbus = RuleTestHarness.run(rule, "M3", """
+        package com.nimbusds.jose.crypto;
+        class M3 {
+          static class ECDSASigner {}
+          Object m() {
+            return new ECDSASigner();
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(nimbus.equals(java.util.List.of(PqcGuidance.signature(RequestType.JOSE_SIGNER_CLASS,
+        java.util.List.of("ECDSASigner"), true))), nimbus::toString);
+    var bouncyCastle = RuleTestHarness.run(rule, "M4", """
+        package org.bouncycastle.crypto.signers;
+        class M4 {
+          static class ECDSASigner {}
+          Object m() {
+            return new ECDSASigner();
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(bouncyCastle.equals(java.util.List.of(PqcGuidance.signature(RequestType.SIGNER_CLASS,
+        java.util.List.of("ECDSASigner"), true))), bouncyCastle::toString);
+  }
 }

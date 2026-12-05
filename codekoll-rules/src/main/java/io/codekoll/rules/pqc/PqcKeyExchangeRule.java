@@ -3,6 +3,8 @@ package io.codekoll.rules.pqc;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePathScanner;
 import io.codekoll.api.RuleId;
 import io.codekoll.api.RulePack;
@@ -11,12 +13,15 @@ import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import io.codekoll.rules.support.SourceKinds;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
- * DHKEM, HPKE, classical TLS groups and suites). Warning, not error: the migration needs peers.
+ * DHKEM, HPKE, classical TLS groups and suites, JWE key management, and the Bouncy Castle and Nimbus
+ * classes that do the same). Warning, not error: the migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
 
@@ -24,11 +29,12 @@ public final class PqcKeyExchangeRule extends AbstractRule {
 
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.KEY_AGREEMENT,
       RequestType.KEM, RequestType.CIPHER, RequestType.TLS_NAMED_GROUP,
-      RequestType.TLS_CIPHER_SUITE, RequestType.JOSE_KEY_MANAGEMENT);
+      RequestType.TLS_CIPHER_SUITE, RequestType.JOSE_KEY_MANAGEMENT, RequestType.CIPHER_CLASS,
+      RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS);
 
-  /** Classical agreement next to ML-KEM in one method is the recommended hybrid, not a finding. */
-  private static final Set<RequestType> HYBRID_CANDIDATES =
-      EnumSet.of(RequestType.KEY_AGREEMENT, RequestType.KEM);
+  /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
+  private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
+      RequestType.KEM, RequestType.AGREEMENT_CLASS, RequestType.KEM_CLASS);
 
   @Override
   public RuleId id() {
@@ -48,7 +54,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
-        + "TLS groups and suites)";
+        + "TLS groups and suites, JWE key management, Bouncy Castle and Nimbus classes)";
   }
 
   @Override
@@ -65,7 +71,12 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String fix() {
     return "Move key establishment to ML-KEM (FIPS 203, ML-KEM-768 by default) and run it hybrid with "
         + "the classical algorithm until every peer migrates. ML-KEM is built into Java 24 and later "
-        + "(KEM.getInstance(\"ML-KEM\")); on older releases use Bouncy Castle PQC.";
+        + "(KEM.getInstance(\"ML-KEM-768\")); on older releases use Bouncy Castle PQC. The finding "
+        + "names the fix for its site: for TLS, list the hybrid group X25519MLKEM768 first (JDK 25.0.5+ "
+        + "and 27+ offer it and enable it by default; the client's list order decides, and a JDK "
+        + "without the group skips the name) and prefer TLS 1.3 suites; for RSA or ECIES "
+        + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
+        + "ML-KEM algorithm once the JOSE library supports one.";
   }
 
   @Override
@@ -94,26 +105,56 @@ public final class PqcKeyExchangeRule extends AbstractRule {
 
       @Override
       public Void visitMethodInvocation(MethodInvocationTree node, RuleContext ctx) {
-        PqcSites.match(getCurrentPath(), ctx)
-            .filter(request -> REPORTED.contains(request.type()))
-            .filter(request -> !request.vulnerable().isEmpty())
-            .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
-                || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
-                    other -> other.selectsPostQuantum(Family.ML_KEM)))
-            .ifPresent(request -> ctx.report(node,
-                PqcGuidance.keyEstablishment(request.vulnerableNames(), builtIn(ctx))));
+        check(node, ctx);
         return super.visitMethodInvocation(node, ctx);
+      }
+
+      /** Library classes name their algorithm in the constructor call. */
+      @Override
+      public Void visitNewClass(NewClassTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitNewClass(node, ctx);
       }
 
       /** JOSE algorithm constants are field accesses, not calls. */
       @Override
       public Void visitMemberSelect(MemberSelectTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitMemberSelect(node, ctx);
+      }
+
+      private void check(Tree node, RuleContext ctx) {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
-            .ifPresent(request -> ctx.report(node,
-                PqcGuidance.keyEstablishment(request.vulnerableNames(), builtIn(ctx))));
-        return super.visitMemberSelect(node, ctx);
+            // An engine handed to a signer's constructor signs; the signature rule reports the signer.
+            .filter(request -> request.type() != RequestType.CIPHER_CLASS
+                || !PqcSites.isSignerArgument(getCurrentPath()))
+            .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
+                || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
+                    other -> other.selectsPostQuantum(Family.ML_KEM)))
+            .ifPresent(request -> {
+              @Nullable String message = message(request, ctx);
+              if (message != null) {
+                ctx.report(node, message);
+              }
+            });
+      }
+
+      /**
+       * A TLS group list is ordered: led by a post-quantum group it keeps its classical groups as
+       * fallback and is not a finding; with classical groups ahead of that group, those are.
+       */
+      private @Nullable String message(PqcSites.Request request, RuleContext ctx) {
+        Optional<String> postQuantum = request.type() == RequestType.TLS_NAMED_GROUP
+            ? request.firstPostQuantum(Family.ML_KEM)
+            : Optional.empty();
+        if (postQuantum.isEmpty()) {
+          return PqcGuidance.keyEstablishment(request.type(), request.family(),
+              request.vulnerableNames(), builtIn(ctx));
+        }
+        List<String> ahead = request.vulnerableNamesAheadOf(Family.ML_KEM);
+        return ahead.isEmpty() ? null : PqcGuidance.tlsGroupOrder(ahead, postQuantum.get());
       }
     };
   }

@@ -206,7 +206,250 @@ class PqcKeyExchangeRuleTest {
           }
         }
         """).findings();
-    assertEquals(List.of(PqcGuidance.keyEstablishment(List.of("ECDH"), true)),
+    assertEquals(List.of(PqcGuidance.keyEstablishment(RequestType.KEY_AGREEMENT, Family.EC,
+        List.of("ECDH"), true)),
         findings.stream().map(Finding::message).toList());
+  }
+
+  /**
+   * Issue #67: JDK 25.0.5 and 27 offer the hybrid group X25519MLKEM768 and enable it by default. A
+   * list that names it next to classical fallbacks is the recommended migration, not a finding.
+   */
+  @Test
+  void exemptsTlsGroupListsThatIncludeTheHybridGroup() {
+    RuleTestHarness.assertFixture(rule, "N6", """
+        import java.security.Security;
+        import javax.net.ssl.SSLParameters;
+        class N6 {
+          private static final String[] GROUPS = {"X25519MLKEM768", "x25519", "secp256r1"};
+          void m(SSLParameters params) {
+            params.setNamedGroups(new String[] {"X25519MLKEM768", "x25519"});
+            params.setNamedGroups(GROUPS);
+            System.setProperty("jdk.tls.namedGroups", "X25519MLKEM768,x25519,secp256r1");
+            Security.setProperty("jdk.tls.namedGroups", "x25519"); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+  }
+
+  /**
+   * Bouncy Castle's lightweight API and Nimbus JOSE name the algorithm in the class, not in a
+   * string. Stand-in classes, because codekoll does not depend on either library: matching is by
+   * simple name, as for JOSE constants. Names verified against bcprov/bcpkix 1.87 and
+   * nimbus-jose-jwt 10.11.
+   */
+  @Test
+  void flagsLibraryEncryptionAndAgreementClasses() {
+    RuleTestHarness.assertFixture(rule, "P6", """
+        class P6 {
+          static class RSAEngine {}
+          static class ElGamalEngine {}
+          static class SM2Engine {}
+          static class ECDHBasicAgreement {}
+          static class X25519Agreement {}
+          static class DHBasicAgreement {}
+          static class ECIESKEMGenerator {}
+          static class JceKeyTransRecipientInfoGenerator {}
+          static class JceKeyAgreeRecipientInfoGenerator {}
+          static class RSAEncrypter {}
+          static class ECDHEncrypter {}
+          static class X25519Decrypter {}
+          void m() {
+            new RSAEngine(); // :: CK-PQC-KEY-EXCHANGE
+            new ElGamalEngine(); // :: CK-PQC-KEY-EXCHANGE
+            new SM2Engine(); // :: CK-PQC-KEY-EXCHANGE
+            new ECDHBasicAgreement(); // :: CK-PQC-KEY-EXCHANGE
+            new X25519Agreement(); // :: CK-PQC-KEY-EXCHANGE
+            new DHBasicAgreement(); // :: CK-PQC-KEY-EXCHANGE
+            new ECIESKEMGenerator(); // :: CK-PQC-KEY-EXCHANGE
+            new JceKeyTransRecipientInfoGenerator(); // :: CK-PQC-KEY-EXCHANGE
+            new JceKeyAgreeRecipientInfoGenerator(); // :: CK-PQC-KEY-EXCHANGE
+            new RSAEncrypter(); // :: CK-PQC-KEY-EXCHANGE
+            new ECDHEncrypter(); // :: CK-PQC-KEY-EXCHANGE
+            new X25519Decrypter(); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+  }
+
+  @Test
+  void ignoresPostQuantumAndSymmetricLibraryClassesAndExemptsTheHybrid() {
+    RuleTestHarness.assertFixture(rule, "N7", """
+        class N7 {
+          static class MLKEMGenerator {}
+          static class X25519Agreement {}
+          static class AESEncrypter {}
+          static class DirectEncrypter {}
+          void postQuantum() {
+            new MLKEMGenerator();
+            new AESEncrypter();
+            new DirectEncrypter();
+          }
+          void hybrid() {
+            new X25519Agreement();
+            new MLKEMGenerator();
+          }
+        }
+        """);
+  }
+
+  /** A local that is assigned once is as constant as a final one; a reassigned local is not. */
+  @Test
+  void followsEffectivelyFinalLocalNames() {
+    RuleTestHarness.assertFixture(rule, "P7", """
+        import javax.crypto.Cipher;
+        import javax.crypto.KeyAgreement;
+        class P7 {
+          void m(boolean modern) throws Exception {
+            String transformation = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+            Cipher.getInstance(transformation); // :: CK-PQC-KEY-EXCHANGE
+            String changed = "X25519";
+            if (modern) {
+              changed = "ML-KEM";
+            }
+            KeyAgreement.getInstance(changed);
+          }
+        }
+        """);
+  }
+
+  @Test
+  void adviceFollowsTheSite() {
+    List<String> messages = RuleTestHarness.run(rule, "M2", """
+        import javax.crypto.Cipher;
+        import javax.net.ssl.SSLParameters;
+        import javax.net.ssl.SSLSocket;
+        class M2 {
+          static final class JWEAlgorithm {
+            static final String RSA_OAEP_256 = "RSA-OAEP-256";
+          }
+          Object m(SSLParameters params, SSLSocket socket) throws Exception {
+            params.setNamedGroups(new String[] {"x25519"});
+            socket.setEnabledCipherSuites(new String[] {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"});
+            Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+            Cipher.getInstance("HPKE");
+            return JWEAlgorithm.RSA_OAEP_256;
+          }
+        }
+        """).findings().stream().map(Finding::message).toList();
+    assertEquals(5, messages.size(), messages::toString);
+    assertTrue(messages.get(0).contains("X25519MLKEM768"), messages.get(0));
+    assertTrue(messages.get(1).contains("TLS 1.3"), messages.get(1));
+    assertTrue(messages.get(2).contains("AES/GCM"), messages.get(2));
+    assertTrue(messages.get(3).contains("DHKEM"), messages.get(3));
+    assertTrue(messages.get(4).contains("JWE"), messages.get(4));
+  }
+
+  /**
+   * List order decides. In handshakes on Temurin 25.0.5 and Oracle 27.0.1 a client list of
+   * {"x25519", "X25519MLKEM768"} negotiated x25519 against a server that prefers the hybrid group:
+   * the server takes the first group of the client's list that it supports.
+   */
+  @Test
+  void reportsTlsGroupListsThatPutAClassicalGroupBeforeTheHybridGroup() {
+    RuleTestHarness.assertFixture(rule, "P8", """
+        import javax.net.ssl.SSLParameters;
+        class P8 {
+          void m(SSLParameters params) {
+            params.setNamedGroups(new String[] {"x25519", "X25519MLKEM768"}); // :: CK-PQC-KEY-EXCHANGE
+            System.setProperty("jdk.tls.namedGroups", "secp256r1,X25519MLKEM768,x25519"); // :: CK-PQC-KEY-EXCHANGE
+            params.setNamedGroups(new String[] {"X25519MLKEM768", "x25519"});
+          }
+        }
+        """);
+    List<String> messages = RuleTestHarness.run(rule, "M3", """
+        import javax.net.ssl.SSLParameters;
+        class M3 {
+          void m(SSLParameters params) {
+            params.setNamedGroups(new String[] {"secp256r1", "X25519MLKEM768", "x25519"});
+          }
+        }
+        """).findings().stream().map(Finding::message).toList();
+    assertEquals(List.of(PqcGuidance.tlsGroupOrder(List.of("secp256r1"), "X25519MLKEM768")), messages);
+  }
+
+  /** Hybrid and pure ML-KEM groups of the IANA registry, which BCJSSE 1.87 accepts by these names. */
+  @Test
+  void exemptsTlsGroupListsLedByAnyRegisteredPostQuantumGroup() {
+    RuleTestHarness.assertFixture(rule, "N8", """
+        import javax.net.ssl.SSLParameters;
+        class N8 {
+          void m(SSLParameters params) {
+            params.setNamedGroups(new String[] {"SecP256r1MLKEM768", "secp256r1"});
+            params.setNamedGroups(new String[] {"SecP384r1MLKEM1024", "X25519MLKEM768", "secp384r1"});
+            System.setProperty("jdk.tls.namedGroups", "MLKEM768,x25519");
+          }
+        }
+        """);
+  }
+
+  /**
+   * Bouncy Castle signers take the RSA primitive as a constructor argument, for example
+   * {@code new PSSSigner(new RSAEngine(), digest, saltLength)} (bcprov 1.87). That engine signs, it
+   * does not encrypt, so the decrypt-later warning does not apply; the signature rule reports the
+   * signer.
+   */
+  @Test
+  void doesNotReportTheRsaPrimitiveHandedToASigner() {
+    RuleTestHarness.assertFixture(rule, "N9", """
+        class N9 {
+          static class RSAEngine {}
+          static class RSABlindedEngine {}
+          static class PKCS1Encoding {
+            PKCS1Encoding(Object cipher) {}
+          }
+          static class OAEPEncoding {
+            OAEPEncoding(Object cipher) {}
+          }
+          static class PSSSigner {
+            PSSSigner(Object cipher, int saltLength) {}
+          }
+          static class GenericSigner {
+            GenericSigner(Object cipher) {}
+          }
+          Object sign() {
+            return new PSSSigner(new RSAEngine(), 32);
+          }
+          Object signEncoded() {
+            return new GenericSigner(new PKCS1Encoding(new RSABlindedEngine()));
+          }
+          Object encrypt() {
+            return new OAEPEncoding(new RSAEngine()); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+  }
+
+  /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
+  @Test
+  void treatsLibraryKemClassesAsKems() {
+    RuleTestHarness.assertFixture(rule, "P9", """
+        class P9 {
+          static class RSAKEMGenerator {}
+          static class ECIESKEMGenerator {}
+          static class ECIESKEMExtractor {}
+          static class MLKEMGenerator {}
+          static class BcRSAAsymmetricKeyWrapper {}
+          void classical() {
+            new RSAKEMGenerator(); // :: CK-PQC-KEY-EXCHANGE
+            new ECIESKEMExtractor(); // :: CK-PQC-KEY-EXCHANGE
+            new BcRSAAsymmetricKeyWrapper(); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void hybrid() {
+            new ECIESKEMGenerator();
+            new MLKEMGenerator();
+          }
+        }
+        """);
+    List<String> messages = RuleTestHarness.run(rule, "M4", """
+        class M4 {
+          static class RSAKEMGenerator {}
+          Object m() {
+            return new RSAKEMGenerator();
+          }
+        }
+        """).findings().stream().map(Finding::message).toList();
+    assertEquals(List.of(PqcGuidance.keyEstablishment(RequestType.KEM_CLASS, Family.RSA,
+        List.of("RSAKEMGenerator"), true)), messages);
   }
 }

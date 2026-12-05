@@ -119,4 +119,122 @@ class PqcKeyMaterialRuleTest {
         PqcGuidance.keyMaterial(List.of("X25519"), Role.KEY_ESTABLISHMENT, true),
         PqcGuidance.keyMaterial(List.of("EC"), Role.KEY_MATERIAL, true)), messages);
   }
+
+  /** A key specification can only hold a key of its own family. */
+  @Test
+  void flagsAlgorithmSpecificKeySpecifications() {
+    RuleTestHarness.assertFixture(rule, "P3", """
+        import java.math.BigInteger;
+        import java.security.spec.*;
+        import javax.crypto.spec.DHPublicKeySpec;
+        class P3 {
+          Object[] m(BigInteger a, BigInteger b, BigInteger c, BigInteger d, ECParameterSpec curve,
+              NamedParameterSpec named, EdECPoint point) {
+            return new Object[] {
+              new RSAPublicKeySpec(a, b), // :: CK-PQC-KEY-MATERIAL
+              new RSAPrivateCrtKeySpec(a, b, c, d, a, b, c, d), // :: CK-PQC-KEY-MATERIAL
+              new ECPrivateKeySpec(a, curve), // :: CK-PQC-KEY-MATERIAL
+              new XECPublicKeySpec(named, a), // :: CK-PQC-KEY-MATERIAL
+              new EdECPublicKeySpec(named, point), // :: CK-PQC-KEY-MATERIAL
+              new DSAPublicKeySpec(a, b, c, d), // :: CK-PQC-KEY-MATERIAL
+              new DHPublicKeySpec(a, b, c), // :: CK-PQC-KEY-MATERIAL
+              new X509EncodedKeySpec(new byte[0]),
+            };
+          }
+        }
+        """);
+  }
+
+  /** A cast or type test to an algorithm-specific key interface ties the code to that family. */
+  @Test
+  void flagsCastsAndTypeTestsToAlgorithmSpecificKeys() {
+    RuleTestHarness.assertFixture(rule, "P4", """
+        import java.security.Key;
+        import java.security.PublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        import javax.crypto.interfaces.DHPublicKey;
+        class P4 {
+          Object m(PublicKey key, Key other) {
+            if (other instanceof ECPublicKey ec) { // :: CK-PQC-KEY-MATERIAL
+              return ec;
+            }
+            boolean dh = other instanceof DHPublicKey; // :: CK-PQC-KEY-MATERIAL
+            return ((RSAPublicKey) key).getModulus(); // :: CK-PQC-KEY-MATERIAL
+          }
+          Object generic(Key key) {
+            return (PublicKey) key;
+          }
+        }
+        """);
+  }
+
+  @Test
+  void flagsLibraryKeyPairGenerators() {
+    RuleTestHarness.assertFixture(rule, "P5", """
+        class P5 {
+          static class RSAKeyPairGenerator {}
+          static class ECKeyPairGenerator {}
+          static class Ed25519KeyPairGenerator {}
+          static class RSAKeyGenerator {}
+          static class OctetKeyPairGenerator {}
+          static class MLKEMKeyPairGenerator {}
+          void m() {
+            new RSAKeyPairGenerator(); // :: CK-PQC-KEY-MATERIAL
+            new ECKeyPairGenerator(); // :: CK-PQC-KEY-MATERIAL
+            new Ed25519KeyPairGenerator(); // :: CK-PQC-KEY-MATERIAL
+            new RSAKeyGenerator(); // :: CK-PQC-KEY-MATERIAL
+            new OctetKeyPairGenerator(); // :: CK-PQC-KEY-MATERIAL
+            new MLKEMKeyPairGenerator();
+          }
+        }
+        """);
+  }
+
+  @Test
+  void doesNotReportKeySpecsOrCastsOfAKeyAlreadyReported() {
+    RuleTestHarness.assertFixture(rule, "N4", """
+        import java.math.BigInteger;
+        import java.security.KeyFactory;
+        import java.security.interfaces.RSAPublicKey;
+        import java.security.spec.RSAPublicKeySpec;
+        class N4 {
+          Object m(BigInteger n, BigInteger e) throws Exception {
+            KeyFactory factory = KeyFactory.getInstance("RSA"); // :: CK-PQC-KEY-MATERIAL
+            return (RSAPublicKey) factory.generatePublic(new RSAPublicKeySpec(n, e));
+          }
+        }
+        """);
+  }
+
+  /**
+   * The deduplication is per family: an RSA key factory explains an RSA cast, not an EC one. A
+   * RSASSA-PSS key is an RSA key.
+   */
+  @Test
+  void reportsKeyTypesAndSpecsOfAnotherFamilyThanTheFactoryInTheirMethod() {
+    RuleTestHarness.assertFixture(rule, "P6", """
+        import java.security.Key;
+        import java.security.KeyFactory;
+        import java.security.KeyPairGenerator;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        import java.security.spec.ECGenParameterSpec;
+        import java.security.spec.RSAKeyGenParameterSpec;
+        class P6 {
+          Object mixed(Key key) throws Exception {
+            KeyFactory factory = KeyFactory.getInstance("RSA"); // :: CK-PQC-KEY-MATERIAL
+            if (key instanceof RSAPublicKey rsa) {
+              return rsa;
+            }
+            return (ECPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object pss() throws Exception {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSASSA-PSS"); // :: CK-PQC-KEY-MATERIAL
+            generator.initialize(new RSAKeyGenParameterSpec(3072, RSAKeyGenParameterSpec.F4));
+            return new ECGenParameterSpec("secp256r1"); // :: CK-PQC-KEY-MATERIAL
+          }
+        }
+        """);
+  }
 }

@@ -7,6 +7,7 @@ import java.security.PublicKey;
 import javax.crypto.KEM;
 import javax.crypto.KeyAgreement;
 import javax.crypto.SecretKey;
+import javax.net.ssl.SSLParameters;
 
 /**
  * Example for rule {@code CK-PQC-KEY-EXCHANGE}.
@@ -21,6 +22,11 @@ import javax.crypto.SecretKey;
  * <p><b>How to fix it:</b> establish the secret with ML-KEM, as {@link #fixed()} does, and run it
  * hybrid with the classical algorithm until every peer supports ML-KEM. ML-KEM encapsulates a
  * secret rather than agreeing on one, so the protocol changes shape; it is not a rename.
+ *
+ * <p>TLS is the same threat with a configuration fix: {@link #buggyTls(SSLParameters)} replaces the
+ * JDK's default group list, which on JDK 25.0.5+ and 27+ starts with the hybrid group
+ * {@code X25519MLKEM768}, with classical groups only. {@link #fixedTls(SSLParameters)} lists the
+ * hybrid group first and keeps {@code x25519} as fallback for peers that lack it.
  */
 public class PqcKeyExchangeExample {
 
@@ -29,6 +35,14 @@ public class PqcKeyExchangeExample {
     agreement.init(mine);
     agreement.doPhase(theirs, true);
     return agreement.generateSecret();
+  }
+
+  public void buggyTls(SSLParameters parameters) {
+    parameters.setNamedGroups(new String[] {"x25519", "secp256r1"}); // :: CK-PQC-KEY-EXCHANGE
+  }
+
+  public void fixedTls(SSLParameters parameters) {
+    parameters.setNamedGroups(new String[] {"X25519MLKEM768", "x25519", "secp256r1"});
   }
 
   public boolean fixed() throws Exception {
