@@ -228,7 +228,8 @@ JOSE_KEY_MANAGEMENT	NOT_ASYMMETRIC	-	-	A128KW,A192KW,A256KW,A128GCMKW,A192GCMKW,
 # which both libraries define) reports as JOSE_SIGNER_CLASS. One row per class, and a class in one
 # section only: PqcCatalog refuses to load a name listed twice. Names match exactly, case included.
 # A CIPHER_CLASS created as a constructor argument of a SIGNER_CLASS (new PSSSigner(new RSAEngine(),
-# ...)) is that signer's primitive and is not reported as encryption.
+# ...)), or held in an effectively final local whose every use is one, is that signer's primitive
+# and is not reported as encryption.
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSAEngine
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSABlindedEngine
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSACoreEngine

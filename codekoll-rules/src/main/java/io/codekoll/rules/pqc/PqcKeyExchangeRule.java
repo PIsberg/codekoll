@@ -127,9 +127,10 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
-            // An engine handed to a signer's constructor signs; the signature rule reports the signer.
+            // An engine that only reaches signers' constructors signs; the signature rule reports
+            // the signer.
             .filter(request -> request.type() != RequestType.CIPHER_CLASS
-                || !PqcSites.isSignerArgument(getCurrentPath()))
+                || !PqcSites.onlyReachesSigners(getCurrentPath(), ctx))
             .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
                 || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
                     other -> other.selectsPostQuantum(Family.ML_KEM)))
