@@ -14,5 +14,7 @@ enum Family {
   ML_KEM,
   ML_DSA,
   SLH_DSA,
-  HSS_LMS
+  HSS_LMS,
+  /** Streamlined NTRU Prime, the KEM in SSH's sntrup761x25519-sha512 hybrid key exchange. */
+  NTRU_PRIME
 }

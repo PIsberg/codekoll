@@ -400,3 +400,23 @@ TINK_JWT_SIGNATURE	POST_QUANTUM	ML_DSA	-	JwtMlDsaParameters
 TINK_HYBRID	VULNERABLE	EC	KEY_ESTABLISHMENT	EciesParameters,EciesAeadHkdfPrivateKeyManager,createEciesAeadHkdfKeyTemplate,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM_COMPRESSED_WITHOUT_PREFIX,ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256,HPKE_P256_HKDF_SHA256_AES_128_GCM,DHKEM_P256_HKDF_SHA256,DHKEM_P384_HKDF_SHA384,DHKEM_P521_HKDF_SHA512
 TINK_HYBRID	VULNERABLE	XDH	KEY_ESTABLISHMENT	HPKE_X25519_HKDF_SHA256_AES_128_GCM,DHKEM_X25519_HKDF_SHA256
 TINK_HYBRID	POST_QUANTUM	ML_KEM	-	X_WING,HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305
+
+# Apache MINA SSHD 2.20.1 (org.apache.sshd:sshd-core and sshd-common, the latest stable release on
+# Maven Central on 2026-12-05; 3.0.0-M7 is a milestone). Every name read from those jars with javap.
+# Matched as a constant of BuiltinDHFactories or BuiltinSignatures whose owner type is in package
+# org.apache.sshd, and not when compared, tested, dropped or read (== dhg1, remove(dhg1),
+# dhg1.getName()). Key exchange is an ordered list: a classical constant written after a
+# post-quantum one in the same ordered list or array is the fallback and stays silent.
+# BaseBuilder.DEFAULT_KEX_PREFERENCE leads with sntrup761x25519 and mlkem768x25519, both run through
+# Bouncy Castle. SSHD has no post-quantum signature. Not covered yet (#150): KeyPairProvider.SSH_RSA
+# and the other key type strings, lists parsed from strings
+# (BuiltinDHFactories.parseDHFactoriesList("...")), statically imported constants used bare.
+SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256
+SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521
+SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448
+SSH_KEX	POST_QUANTUM	ML_KEM	-	mlkem768x25519,mlkem768nistp256,mlkem1024nistp384
+SSH_KEX	POST_QUANTUM	NTRU_PRIME	-	sntrup761x25519,sntrup761x25519_openssh
+SSH_SIGNATURE	VULNERABLE	DSA	SIGNATURE	dsa,dsa_cert
+SSH_SIGNATURE	VULNERABLE	RSA	SIGNATURE	rsaSHA256,rsa,rsa_cert,rsaSHA256_cert,rsaSHA512,rsaSHA512_cert
+SSH_SIGNATURE	VULNERABLE	EC	SIGNATURE	nistp256,nistp256_cert,nistp384,nistp384_cert,nistp521,nistp521_cert,sk_ecdsa_sha2_nistp256
+SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519

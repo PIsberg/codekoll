@@ -51,5 +51,9 @@ enum RequestType {
    * A Google Tink hybrid encryption parameters class or constant, for example
    * {@code EciesParameters} or {@code HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256}.
    */
-  TINK_HYBRID
+  TINK_HYBRID,
+  /** An Apache SSHD key exchange constant, for example {@code BuiltinDHFactories.curve25519}. */
+  SSH_KEX,
+  /** An Apache SSHD signature constant, for example {@code BuiltinSignatures.ed25519}. */
+  SSH_SIGNATURE
 }

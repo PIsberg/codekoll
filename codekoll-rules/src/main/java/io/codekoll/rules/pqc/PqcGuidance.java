@@ -83,6 +83,12 @@ final class PqcGuidance {
           + "X25519: use PredefinedHybridParameters.HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305, or "
           + "HpkeParameters with KemId.X_WING. Tink runs X-Wing through Conscrypt, which must be on the "
           + "classpath.";
+      case SSH_KEX -> written + " SSH key exchange is quantum-vulnerable: recorded sessions can be "
+          + "decrypted later. Apache SSHD 2.20.1 offers the hybrids mlkem768x25519 (ML-KEM-768 with "
+          + "X25519) and sntrup761x25519: put BuiltinDHFactories.mlkem768x25519 first and keep " + written
+          + " as fallback, or keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both. SSHD runs "
+          + "both through Bouncy Castle, which must be on the classpath: without it SSHD drops them from "
+          + "its defaults without a word.";
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
           + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same." + kemNote;
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
@@ -112,6 +118,18 @@ final class PqcGuidance {
         + "later. Move " + postQuantum + " to the front and keep " + written + " as fallback.";
   }
 
+  /**
+   * Advice for SSH key exchange listed ahead of a post-quantum one. The client's first algorithm
+   * that the server also supports is chosen (RFC 4253, section 7.1), so the earlier entries win.
+   */
+  static String sshKexOrder(List<String> ahead, String postQuantum) {
+    String written = String.join(", ", ahead);
+    return written + " " + (ahead.size() == 1 ? "is" : "are") + " listed before the post-quantum key "
+        + "exchange " + postQuantum + ": an SSH client takes the first entry of its list that the server "
+        + "also supports, so the key exchange stays classical and recorded sessions can be decrypted "
+        + "later. Move " + postQuantum + " to the front and keep " + written + " as fallback.";
+  }
+
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */
   static String signature(RequestType type, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
@@ -132,6 +150,10 @@ final class PqcGuidance {
       case TINK_JWT_SIGNATURE -> written + " JWT signatures" + threat + "Tink 1.24 has "
           + "JwtMlDsaParameters (ML-DSA-65 per RFC 9964): move to it once every verifier supports it, "
           + "and keep tokens short-lived meanwhile.";
+      case SSH_SIGNATURE -> written + " SSH signatures" + threat + "Apache SSHD 2.20.1 has no "
+          + "post-quantum signature algorithm, so nothing can replace " + written + " yet: list the "
+          + "host and user keys it signs with, which will need ML-DSA replacements once SSH defines "
+          + "them.";
       case JOSE_SIGNATURE, JOSE_SIGNER_CLASS -> written + " JWS signatures"
           + threat + "Move to ML-DSA-65 (RFC 9964) once your JWT library "
           + "and every verifier support it, and keep tokens short-lived meanwhile.";

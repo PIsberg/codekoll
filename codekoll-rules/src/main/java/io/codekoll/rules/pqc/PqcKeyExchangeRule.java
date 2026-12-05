@@ -12,6 +12,7 @@ import io.codekoll.api.Severity;
 import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import io.codekoll.rules.support.SourceKinds;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -21,8 +22,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
  * DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists that leave out TLS 1.3, JWE key
- * management, the Bouncy Castle and Nimbus classes that do the same, and Google Tink hybrid
- * encryption parameters). Warning, not error: the
+ * management, the Bouncy Castle and Nimbus classes that do the same, Google Tink hybrid
+ * encryption parameters and Apache SSHD key exchange). Warning, not error: the
  * migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
@@ -34,7 +35,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       RequestType.TLS_CIPHER_SUITE, RequestType.TLS_PROTOCOL, RequestType.JOSE_KEY_MANAGEMENT,
       RequestType.CIPHER_CLASS,
       RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS,
-      RequestType.TINK_HYBRID);
+      RequestType.TINK_HYBRID, RequestType.SSH_KEX);
 
   /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
   private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
@@ -59,7 +60,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
-        + "and Nimbus classes, Tink hybrid encryption parameters)";
+        + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange)";
   }
 
   @Override
@@ -84,7 +85,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "protocol list (the hybrid group is TLS 1.3 only); for RSA or ECIES "
         + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
         + "ML-KEM algorithm once the JOSE library supports one; for Tink hybrid encryption, use its X-Wing "
-        + "KEM (ML-KEM-768 with X25519).";
+        + "KEM (ML-KEM-768 with X25519); for Apache SSHD, list mlkem768x25519 first or keep its default "
+        + "key exchange list.";
   }
 
   @Override
@@ -157,6 +159,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
        * fallback and is not a finding; with classical groups ahead of that group, those are.
        */
       private @Nullable String message(PqcSites.Request request, RuleContext ctx) {
+        if (request.type() == RequestType.SSH_KEX) {
+          return sshKexMessage(request, ctx);
+        }
         Optional<String> postQuantum = request.type() == RequestType.TLS_NAMED_GROUP
             ? request.firstPostQuantum(Family.ML_KEM)
             : Optional.empty();
@@ -166,6 +171,37 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         }
         List<String> ahead = request.vulnerableNamesAheadOf(Family.ML_KEM);
         return ahead.isEmpty() ? null : PqcGuidance.tlsGroupOrder(ahead, postQuantum.get());
+      }
+
+      /**
+       * SSH key exchange is an ordered list, reported once at its first classical entry. A
+       * post-quantum entry ahead of every classical one makes them the fallback; one behind some of
+       * them is an order problem naming those. A list without one, or an entry outside a list, is
+       * silent when the method also names a post-quantum entry or starts from SSHD's defaults: the
+       * list is then built some other way, and the pack prefers a missed finding to a wrong one.
+       */
+      private @Nullable String sshKexMessage(PqcSites.Request request, RuleContext ctx) {
+        List<PqcSites.Request> listed = PqcSites.listedWith(getCurrentPath(), ctx, RequestType.SSH_KEX);
+        List<String> names = request.vulnerableNames();
+        if (!listed.isEmpty()) {
+          if (!PqcSites.firstVulnerable(listed).equals(request.tree())) {
+            return null;
+          }
+          List<String> ahead = new ArrayList<>();
+          for (PqcSites.Request entry : listed) {
+            if (entry.allPostQuantum()) {
+              return ahead.isEmpty() ? null : PqcGuidance.sshKexOrder(ahead, entry.names().get(0).written());
+            }
+            ahead.addAll(entry.vulnerableNames());
+          }
+          names = ahead;
+        }
+        if (PqcSites.enclosingMethodUsesSshdDefaults(getCurrentPath())
+            || PqcSites.enclosingMethodSelects(getCurrentPath(), ctx,
+                other -> other.type() == RequestType.SSH_KEX && other.allPostQuantum())) {
+          return null;
+        }
+        return PqcGuidance.keyEstablishment(request.type(), request.family(), names, builtIn(ctx));
       }
     };
   }

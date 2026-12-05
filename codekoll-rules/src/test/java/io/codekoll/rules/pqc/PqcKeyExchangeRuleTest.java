@@ -797,6 +797,131 @@ class PqcKeyExchangeRuleTest {
         """);
   }
 
+  /**
+   * Apache SSHD 2.20.1 picks key exchange by BuiltinDHFactories constant (#150). An SSH client offers
+   * its list in order and the first one the server supports wins (RFC 4253, 7.1), so a classical
+   * constant behind a post-quantum one in the same list is the fallback and stays silent, ahead of
+   * it is reported, and a method that names a post-quantum constant anywhere is given the benefit
+   * of the doubt.
+   */
+  @Test
+  void flagsSshdClassicalKeyExchangeUnlessAPostQuantumOneLeads() {
+    RuleTestHarness.assertFixture(rule, "org.apache.sshd.common.kex.T6", """
+        package org.apache.sshd.common.kex;
+        import java.util.Arrays;
+        import java.util.List;
+        class T6 {
+          enum BuiltinDHFactories {
+            dhg14, dhgex256, ecdhp256, curve25519, curve448, mlkem768x25519, sntrup761x25519
+          }
+          void classicalOnly() {
+            Object a = BuiltinDHFactories.dhg14; // :: CK-PQC-KEY-EXCHANGE
+            Object b = BuiltinDHFactories.ecdhp256; // :: CK-PQC-KEY-EXCHANGE
+          }
+          void postQuantumFirst() {
+            List<BuiltinDHFactories> kex = Arrays.asList(BuiltinDHFactories.mlkem768x25519,
+                BuiltinDHFactories.curve25519, BuiltinDHFactories.ecdhp256);
+          }
+          void postQuantumLast() {
+            BuiltinDHFactories[] kex = {
+                BuiltinDHFactories.curve448, // :: CK-PQC-KEY-EXCHANGE
+                BuiltinDHFactories.sntrup761x25519,
+                BuiltinDHFactories.dhgex256};
+          }
+          void postQuantumElsewhereInTheMethod() {
+            Object pq = BuiltinDHFactories.mlkem768x25519;
+            Object c = BuiltinDHFactories.curve25519;
+          }
+        }
+        """);
+    String message = PqcGuidance.keyEstablishment(RequestType.SSH_KEX, Family.XDH, List.of("curve25519"), true);
+    assertTrue(message.contains("mlkem768x25519") && message.contains("DEFAULT_KEX_PREFERENCE"), message);
+    var order = RuleTestHarness.run(rule, "org.apache.sshd.common.kex.T7", """
+        package org.apache.sshd.common.kex;
+        class T7 {
+          enum BuiltinDHFactories { curve25519, mlkem768x25519 }
+          Object[] kex() {
+            return new Object[] {BuiltinDHFactories.curve25519, BuiltinDHFactories.mlkem768x25519};
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(order.size() == 1 && order.get(0).contains("before the post-quantum")
+        && order.get(0).contains("mlkem768x25519"), order::toString);
+    RuleTestHarness.assertFixture(rule, "com.example.ssh.T8", """
+        package com.example.ssh;
+        class T8 {
+          enum BuiltinDHFactories { dhg14 }
+          Object m() {
+            return BuiltinDHFactories.dhg14;
+          }
+        }
+        """);
+  }
+
+  /**
+   * SSHD constants that check, remove or compare an algorithm choose nothing; a legacy entry added
+   * to SSHD's own defaults, which lead with post-quantum key exchange, is a fallback; and a list is
+   * one finding at its first classical entry, naming them all (#150).
+   */
+  @Test
+  void judgesSshdKeyExchangeByWhatTheCodeDoesWithIt() {
+    RuleTestHarness.assertFixture(rule, "org.apache.sshd.common.kex.T11", """
+        package org.apache.sshd.common.kex;
+        import java.util.ArrayList;
+        import java.util.Arrays;
+        import java.util.EnumSet;
+        import java.util.List;
+        class T11 {
+          enum BuiltinDHFactories {
+            dhg1, dhg14, ecdhp256, curve25519, mlkem768x25519;
+            String getName() { return name(); }
+            Object create() { return null; }
+          }
+          static final List<BuiltinDHFactories> FIELD = Arrays.asList(
+              BuiltinDHFactories.curve25519, // :: CK-PQC-KEY-EXCHANGE
+              BuiltinDHFactories.ecdhp256);
+          static List<Object> getKeyExchangeFactories() { return new ArrayList<>(); }
+          boolean checks(BuiltinDHFactories f, List<BuiltinDHFactories> kex) {
+            kex.remove(BuiltinDHFactories.dhg1);
+            kex.removeIf(k -> k == BuiltinDHFactories.dhg14);
+            String name = BuiltinDHFactories.ecdhp256.getName();
+            switch (f) {
+              case BuiltinDHFactories.curve25519 -> { return true; }
+              default -> { return f != BuiltinDHFactories.dhg1; }
+            }
+          }
+          void legacyFallbackOnDefaults() {
+            List<Object> kex = new ArrayList<>(getKeyExchangeFactories());
+            kex.add(BuiltinDHFactories.dhg14);
+          }
+          void receiverAndQualified() {
+            BuiltinDHFactories.dhg14.create(); // :: CK-PQC-KEY-EXCHANGE
+            Object q = org.apache.sshd.common.kex.T11.BuiltinDHFactories.ecdhp256; // :: CK-PQC-KEY-EXCHANGE
+          }
+          void unorderedSetWithPostQuantum() {
+            Object kex = EnumSet.of(BuiltinDHFactories.curve25519, BuiltinDHFactories.mlkem768x25519);
+          }
+        }
+        """);
+    var messages = RuleTestHarness.run(rule, "org.apache.sshd.common.kex.T12", """
+        package org.apache.sshd.common.kex;
+        import java.util.List;
+        class T12 {
+          enum BuiltinDHFactories { dhg14, ecdhp256, curve25519, mlkem768x25519 }
+          Object classical() {
+            return List.of(BuiltinDHFactories.curve25519, BuiltinDHFactories.ecdhp256, BuiltinDHFactories.dhg14);
+          }
+          Object ordered() {
+            return List.of(BuiltinDHFactories.curve25519, BuiltinDHFactories.ecdhp256,
+                BuiltinDHFactories.mlkem768x25519, BuiltinDHFactories.dhg14);
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(messages.size() == 2 && messages.get(0).startsWith("curve25519, ecdhp256, dhg14 ")
+        && messages.get(1).startsWith("curve25519, ecdhp256 are listed before"), messages::toString);
+    assertTrue(messages.get(0).contains("Bouncy Castle"), messages.get(0));
+  }
+
   /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
   @Test
   void treatsLibraryKemClassesAsKems() {
