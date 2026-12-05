@@ -25,8 +25,9 @@ import javax.net.ssl.SSLParameters;
  *
  * <p>TLS is the same threat with a configuration fix: {@link #buggyTls(SSLParameters)} replaces the
  * JDK's default group list, which on JDK 25.0.5+ and 27+ starts with the hybrid group
- * {@code X25519MLKEM768}, with classical groups only. {@link #fixedTls(SSLParameters)} lists the
- * hybrid group first and keeps {@code x25519} as fallback for peers that lack it.
+ * {@code X25519MLKEM768}, with classical groups only, and limits the protocols to TLS 1.2, which
+ * cannot negotiate that TLS 1.3 group at all. {@link #fixedTls(SSLParameters)} lists the hybrid group
+ * first, keeps {@code x25519} as fallback for peers that lack it, and enables TLS 1.3.
  */
 public class PqcKeyExchangeExample {
 
@@ -39,10 +40,12 @@ public class PqcKeyExchangeExample {
 
   public void buggyTls(SSLParameters parameters) {
     parameters.setNamedGroups(new String[] {"x25519", "secp256r1"}); // :: CK-PQC-KEY-EXCHANGE
+    parameters.setProtocols(new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
   }
 
   public void fixedTls(SSLParameters parameters) {
     parameters.setNamedGroups(new String[] {"X25519MLKEM768", "x25519", "secp256r1"});
+    parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
   }
 
   public boolean fixed() throws Exception {

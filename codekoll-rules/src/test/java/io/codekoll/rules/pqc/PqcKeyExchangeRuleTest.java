@@ -590,6 +590,133 @@ class PqcKeyExchangeRuleTest {
         """);
   }
 
+  /**
+   * X25519MLKEM768 is a TLS 1.3 group, so a protocol list without TLSv1.3 rules out hybrid key
+   * exchange whatever the group list says (#148). The three properties are string constants in the
+   * JDK implementation (SSLContextImpl, HttpsClient), verified on Oracle 17.0.21 to 27.0.1.
+   */
+  @Test
+  void flagsTlsProtocolListsWithoutTls13() {
+    RuleTestHarness.assertFixture(rule, "P11", """
+        import javax.net.ssl.SSLEngine;
+        import javax.net.ssl.SSLParameters;
+        import javax.net.ssl.SSLServerSocket;
+        import javax.net.ssl.SSLSocket;
+        class P11 {
+          private static final String[] LEGACY = {"TLSv1.2", "TLSv1.1"};
+          private static final String[] SUITES = {"TLS_AES_128_GCM_SHA256"};
+          void m(SSLParameters params, SSLSocket socket, SSLServerSocket server, SSLEngine engine) {
+            params.setProtocols(new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            params.setProtocols(LEGACY); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(SUITES, new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            socket.setEnabledProtocols(new String[] {"TLSv1.2", "TLSv1.1", "TLSv1"}); // :: CK-PQC-KEY-EXCHANGE
+            server.setEnabledProtocols(new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            engine.setEnabledProtocols(new String[] {"SSLv3", "SSLv2Hello"}); // :: CK-PQC-KEY-EXCHANGE
+            System.setProperty("jdk.tls.client.protocols", "TLSv1.2"); // :: CK-PQC-KEY-EXCHANGE
+            System.setProperty("jdk.tls.server.protocols", "TLSv1.1, TLSv1.2"); // :: CK-PQC-KEY-EXCHANGE
+            System.setProperty("https.protocols", "TLSv1.2"); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+    List<String> messages = RuleTestHarness.run(rule, "M5", """
+        import javax.net.ssl.SSLParameters;
+        class M5 {
+          void m(SSLParameters params) {
+            params.setProtocols(new String[] {"TLSv1.2", "TLSv1.1"});
+          }
+        }
+        """).findings().stream().map(Finding::message).toList();
+    assertEquals(List.of(PqcGuidance.keyEstablishment(RequestType.TLS_PROTOCOL, Family.EC,
+        List.of("TLSv1.2", "TLSv1.1"), true)), messages);
+    assertTrue(messages.get(0).startsWith("The protocol list TLSv1.2, TLSv1.1 leaves out TLSv1.3"),
+        messages.get(0));
+    assertTrue(messages.get(0).contains("Add TLSv1.3 to the list: JDK 25.0.5+ and 27+ then negotiate "
+        + "X25519MLKEM768 by default"), messages.get(0));
+  }
+
+  /**
+   * Not reported: a list that includes TLSv1.3 anywhere, also through a constant of another class
+   * (the highest common version wins, so order does not matter); a list with an element that is not
+   * a constant, or a name the JDK does not know (a future TLSv1.4, a wrong case: the JDK matches
+   * exactly and throws); a list with a DTLS version, where TLSv1.3 is not the fix; an empty list or
+   * property value; the protocol properties set through Security (the JDK reads them from System);
+   * and SSLContext.getInstance("TLSv1.2"), whose server side still enables TLS 1.3 on every JDK
+   * probed.
+   */
+  @Test
+  void exemptsProtocolListsWithTls13OrThatCannotBeRead() {
+    RuleTestHarness.assertFixture(rule, "N11", """
+        import java.security.Security;
+        import javax.net.ssl.SSLContext;
+        import javax.net.ssl.SSLEngine;
+        import javax.net.ssl.SSLParameters;
+        class N11 {
+          static class Versions {
+            static final String LATEST = "TLSv1.3";
+          }
+          void m(SSLParameters params, SSLEngine engine, String configured, String[] fromConfig)
+              throws Exception {
+            params.setProtocols(new String[] {"TLSv1.2", "TLSv1.3"});
+            params.setProtocols(new String[] {"TLSv1.3"});
+            params.setProtocols(fromConfig);
+            params.setProtocols(new String[] {"TLSv1.2", configured});
+            params.setProtocols(new String[] {"TLSv1.4", "TLSv1.2"});
+            params.setProtocols(new String[0]);
+            params.setProtocols(new String[] {});
+            params.setProtocols(new String[] {"TLSv1.2", null});
+            params.setProtocols(new String[] {"TLSv1.2", Versions.LATEST});
+            params.setProtocols(new String[] {"tlsv1.2"});
+            engine.setEnabledProtocols(new String[] {"DTLSv1.2", "DTLSv1.0"});
+            engine.setEnabledProtocols(new String[] {"DTLSv1.2", "TLSv1.2"});
+            new SSLParameters(new String[] {"TLS_AES_128_GCM_SHA256"}, new String[] {"TLSv1.3", "TLSv1.2"});
+            new SSLParameters(new String[] {"TLS_AES_128_GCM_SHA256"});
+            System.setProperty("jdk.tls.client.protocols", "TLSv1.3,TLSv1.2");
+            System.setProperty("jdk.tls.client.protocols", "");
+            System.setProperty("https.protocols", configured);
+            Security.setProperty("jdk.tls.client.protocols", "TLSv1.2");
+            SSLContext.getInstance("TLSv1.2");
+          }
+        }
+        """);
+  }
+
+  /**
+   * A TLS list that names a post-quantum group or TLSv1.3 configures the connection, not this
+   * method's own key agreement: it does not make a KeyAgreement or KEM next to it hybrid.
+   */
+  @Test
+  void tlsConfigurationDoesNotMakeAKeyAgreementHybrid() {
+    RuleTestHarness.assertFixture(rule, "P12", """
+        import javax.crypto.KEM;
+        import javax.crypto.KeyAgreement;
+        import javax.net.ssl.SSLEngine;
+        import javax.net.ssl.SSLParameters;
+        class P12 {
+          private static final String[] SUITES = {"TLS_AES_128_GCM_SHA256"};
+          void protocols(SSLParameters params) throws Exception {
+            params.setProtocols(new String[] {"TLSv1.3"});
+            KeyAgreement.getInstance("X25519"); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void protocolProperty() throws Exception {
+            System.setProperty("jdk.tls.client.protocols", "TLSv1.3,TLSv1.2");
+            KeyAgreement.getInstance("ECDH"); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void protocolConstructor() throws Exception {
+            new SSLParameters(SUITES, new String[] {"TLSv1.3"});
+            KEM.getInstance("DHKEM"); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void enabledProtocols(SSLEngine engine) throws Exception {
+            engine.setEnabledProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+            KeyAgreement.getInstance("DiffieHellman"); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void hybridGroup(SSLParameters params) throws Exception {
+            params.setNamedGroups(new String[] {"X25519MLKEM768"});
+            KeyAgreement.getInstance("X25519"); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+  }
+
   /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
   @Test
   void treatsLibraryKemClassesAsKems() {

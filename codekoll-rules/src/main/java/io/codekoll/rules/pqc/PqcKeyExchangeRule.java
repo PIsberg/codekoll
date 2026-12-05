@@ -20,8 +20,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
- * DHKEM, HPKE, classical TLS groups and suites, JWE key management, and the Bouncy Castle and Nimbus
- * classes that do the same). Warning, not error: the migration needs peers.
+ * DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists that leave out TLS 1.3, JWE key
+ * management, and the Bouncy Castle and Nimbus classes that do the same). Warning, not error: the
+ * migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
 
@@ -29,7 +30,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
 
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.KEY_AGREEMENT,
       RequestType.KEM, RequestType.CIPHER, RequestType.TLS_NAMED_GROUP,
-      RequestType.TLS_CIPHER_SUITE, RequestType.JOSE_KEY_MANAGEMENT, RequestType.CIPHER_CLASS,
+      RequestType.TLS_CIPHER_SUITE, RequestType.TLS_PROTOCOL, RequestType.JOSE_KEY_MANAGEMENT,
+      RequestType.CIPHER_CLASS,
       RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS);
 
   /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
@@ -54,7 +56,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
-        + "TLS groups and suites, JWE key management, Bouncy Castle and Nimbus classes)";
+        + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
+        + "and Nimbus classes)";
   }
 
   @Override
@@ -74,7 +77,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "(KEM.getInstance(\"ML-KEM-768\")); on older releases use Bouncy Castle PQC. The finding "
         + "names the fix for its site: for TLS, list the hybrid group X25519MLKEM768 first (JDK 25.0.5+ "
         + "and 27+ offer it and enable it by default; the client's list order decides, and a JDK "
-        + "without the group skips the name) and prefer TLS 1.3 suites; for RSA or ECIES "
+        + "without the group skips the name), prefer TLS 1.3 suites and keep TLSv1.3 in every "
+        + "protocol list (the hybrid group is TLS 1.3 only); for RSA or ECIES "
         + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
         + "ML-KEM algorithm once the JOSE library supports one.";
   }
@@ -133,7 +137,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
                 || !PqcSites.onlyReachesSigners(getCurrentPath(), ctx))
             .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
                 || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
-                    other -> other.selectsPostQuantum(Family.ML_KEM)))
+                    // A TLS group list configures connections, not this method's own exchange.
+                    other -> other.type() != RequestType.TLS_NAMED_GROUP
+                        && other.selectsPostQuantum(Family.ML_KEM)))
             .ifPresent(request -> {
               @Nullable String message = message(request, ctx);
               if (message != null) {
