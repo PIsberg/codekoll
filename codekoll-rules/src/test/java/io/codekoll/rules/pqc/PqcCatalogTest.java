@@ -64,6 +64,17 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.OPENPGP, "AEDH").isEmpty());
   }
 
+  /** JSch wire names and key type ids (#150). */
+  @Test
+  void jschNamesClassify() {
+    assertEquals(Family.DH,
+        vulnerable(RequestType.SSH_KEX_LIST, "diffie-hellman-group-exchange-sha512@ssh.com").family());
+    assertEquals(Family.XDH, vulnerable(RequestType.SSH_KEX_LIST, "curve448-sha512").family());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX_LIST, "sntrup761x25519-sha512@openssh.com"));
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.JSCH_KEY_TYPE, "ED448").role());
+    assertTrue(PqcCatalog.classify(RequestType.JSCH_KEY_TYPE, "UNKNOWN").isEmpty());
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

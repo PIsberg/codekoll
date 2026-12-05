@@ -61,5 +61,9 @@ enum RequestType {
    * pair constructor, a PGPKeyPairGenerator method or an OpenPGPKeyGenerator method. Its role picks
    * the rule.
    */
-  OPENPGP
+  OPENPGP,
+  /** An SSH key exchange list by wire name, as JSch's "kex" setting takes it. */
+  SSH_KEX_LIST,
+  /** A JSch user key type id, for example {@code KeyPair.RSA}. */
+  JSCH_KEY_TYPE
 }

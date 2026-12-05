@@ -42,8 +42,9 @@ import org.jspecify.annotations.Nullable;
  * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
  * signature methods, JOSE constants, library classes that name their algorithm, and Google Tink's
  * parameters classes, key managers and constants, and Apache SSHD's key exchange and signature
- * enums, and Bouncy Castle OpenPGP's algorithm ids, key pair generators and key generators (all
- * matched only when their owner type resolves into the library's package). Only names that
+ * enums, Bouncy Castle OpenPGP's algorithm ids, key pair generators and key generators, and JSch's
+ * "kex" setting and key type ids (matched only when their owner type resolves into the library's
+ * package, except a "kex" list put into Properties or a Hashtable, or the jsch.kex system property). Only names that
  * are compile-time constants, or effectively final locals initialised with one, are considered; a
  * name computed at runtime is not guessed at.
  */
@@ -257,6 +258,22 @@ final class PqcSites {
       List.of("JcaPGPContentSignerBuilder", "BcPGPContentSignerBuilder");
   /** Key pairs wrapped for OpenPGP: their algorithm id says what the key is for. */
   private static final List<String> PGP_KEY_PAIRS = List.of("JcaPGPKeyPair", "BcPGPKeyPair");
+
+  /**
+   * JSch: {@code setConfig("kex", ...)} and {@code KeyPair.genKeyPair(jsch, KeyPair.RSA)} are matched
+   * only for owners in this package. The same "kex" key in a {@link java.util.Properties} or
+   * {@link java.util.Hashtable} is JSch's way to pass settings to {@code Session.setConfig}, and the
+   * SSH wire names in its value are specific enough to match there too.
+   */
+  private static final String JSCH_PACKAGE = "com.jcraft.jsch.";
+  private static final String KEX_SETTING = "kex";
+  private static final List<String> KEX_SETTERS = List.of("setConfig", "put", "setProperty");
+  private static final List<String> SETTING_MAPS = List.of("java.util.Properties", "java.util.Hashtable");
+  /** The system property JSch reads its default "kex" list from. */
+  private static final String JSCH_KEX_PROPERTY = "jsch.kex";
+  /** Entries of a kex list that signal extensions and choose no key exchange. */
+  private static final List<String> KEX_MARKERS = List.of("ext-info-c", "ext-info-s",
+      "kex-strict-c-v00@openssh.com", "kex-strict-s-v00@openssh.com");
 
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
@@ -503,6 +520,12 @@ final class PqcSites {
       if (library.isEmpty()) {
         library = matchOpenPgpCall(path, call, factory, ctx);
       }
+      if (library.isEmpty()) {
+        library = matchKexSetting(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchJschKeyType(path, call, factory, ctx);
+      }
       if (library.isPresent()) {
         return library;
       }
@@ -574,6 +597,9 @@ final class PqcSites {
     @Nullable String value = constantString(new TreePath(path, call.getArguments().get(1)), ctx);
     if (property == null || value == null) {
       return Optional.empty();
+    }
+    if (JSCH_KEX_PROPERTY.equals(property)) {
+      return "java.lang.System".equals(owner) ? kexList(call, value) : Optional.empty();
     }
     if (PROTOCOL_PROPERTIES.contains(property)) {
       return "java.lang.System".equals(owner)
@@ -867,6 +893,85 @@ final class PqcSites {
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
         ? Optional.of(new Request(call, RequestType.OPENPGP, List.of(new Named(name, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code session.setConfig("kex", "curve25519-sha256,ecdh-sha2-nistp256")}, and the same key put
+   * into the Properties handed to it: the classified names of a constant list, in written order. A
+   * list built at run time ({@code getConfig("kex") + ",..."}) is not followed.
+   */
+  private static Optional<Request> matchKexSetting(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!isOneOf(select.getIdentifier(), KEX_SETTERS) || call.getArguments().size() != 2
+        || !isKexKey(new TreePath(path, call.getArguments().get(0)), ctx)) {
+      return Optional.empty();
+    }
+    @Nullable String value = constantString(new TreePath(path, call.getArguments().get(1)), ctx);
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
+    if (value == null || method == null || !(method.getEnclosingElement() instanceof TypeElement owner)) {
+      return Optional.empty();
+    }
+    String ownerName = owner.getQualifiedName().toString();
+    if (!ownerName.startsWith(JSCH_PACKAGE) && !SETTING_MAPS.contains(ownerName)) {
+      return Optional.empty();
+    }
+    return kexList(call, value);
+  }
+
+  /**
+   * The key of a setting call is "kex" when written as a literal or a constant field: a literal costs
+   * nothing to read, and a key held in a local is not followed.
+   */
+  private static boolean isKexKey(TreePath key, RuleContext ctx) {
+    Tree leaf = key.getLeaf();
+    if (leaf instanceof LiteralTree literal) {
+      return KEX_SETTING.equals(literal.getValue());
+    }
+    return (leaf instanceof IdentifierTree || leaf instanceof MemberSelectTree)
+        && ctx.trees().getElement(key) instanceof VariableElement field
+        && KEX_SETTING.equals(field.getConstantValue());
+  }
+
+  /**
+   * A kex list in written order. An entry the catalog does not know, other than the extension
+   * markers, may be a key exchange registered by the project (JSch.setConfig(name, class)), perhaps a
+   * post-quantum one, so the whole list is left alone.
+   */
+  private static Optional<Request> kexList(Tree site, String value) {
+    List<Named> names = new ArrayList<>();
+    for (String name : PqcCatalog.splitList(value)) {
+      Optional<Classification> classification = PqcCatalog.classify(RequestType.SSH_KEX_LIST, name);
+      if (classification.isPresent()) {
+        names.add(new Named(name, classification.get()));
+      } else if (!KEX_MARKERS.contains(name)) {
+        return Optional.empty();
+      }
+    }
+    return names.isEmpty() ? Optional.empty() : Optional.of(new Request(site, RequestType.SSH_KEX_LIST, names));
+  }
+
+  /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */
+  private static Optional<Request> matchJschKeyType(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!select.getIdentifier().contentEquals("genKeyPair") || call.getArguments().size() < 2
+        || !(call.getArguments().get(1) instanceof MemberSelectTree type)) {
+      return Optional.empty();
+    }
+    String id = type.getIdentifier().toString();
+    Optional<Classification> classification = PqcCatalog.classify(RequestType.JSCH_KEY_TYPE, id);
+    if (classification.isEmpty()) {
+      return Optional.empty();
+    }
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
+    @Nullable Element field = ctx.trees().getElement(new TreePath(path, type));
+    return method != null && field instanceof VariableElement
+            && inJsch(method.getEnclosingElement()) && inJsch(field.getEnclosingElement())
+        ? Optional.of(new Request(call, RequestType.JSCH_KEY_TYPE, List.of(new Named(id, classification.get()))))
+        : Optional.empty();
+  }
+
+  private static boolean inJsch(@Nullable Element owner) {
+    return owner instanceof TypeElement type && type.getQualifiedName().toString().startsWith(JSCH_PACKAGE);
   }
 
   private static boolean inTink(TypeElement type) {

@@ -451,3 +451,26 @@ OPENPGP	VULNERABLE	XDH	KEY_ESTABLISHMENT	X25519,X448,generateX25519KeyPair,gener
 OPENPGP	POST_QUANTUM	ML_DSA	-	MLDSA65_Ed25519,MLDSA87_Ed448,generateMLDSA65Ed25519KeyPair,generateMLDSA87Ed448KeyPair
 OPENPGP	POST_QUANTUM	SLH_DSA	-	SLHDSA_SHAKE_128s,SLHDSA_SHAKE_128f,SLHDSA_SHAKE_256s,generateSLHDSAShake128sKeyPair,generateSLHDSAShake128fKeyPair,generateSLHDSAShake256sKeyPair
 OPENPGP	POST_QUANTUM	ML_KEM	-	MLKEM768_X25519,MLKEM1024_X448,generateMLKEM768X25519KeyPair,generateMLKEM1024X448KeyPair,mlDsa65Ed25519MlKem768X25519Key,mlDsa87Ed448MlKem1024X448Key,slhDsaShake128sMlKem768X25519Key,slhDsaShake128fMlKem768X25519Key,slhDsaShake256sMlKem1024X448Key
+
+# JSch 2.28.9 (com.github.mwiede:jsch, the latest release on Maven Central on 2026-12-05; every name
+# read from that jar with javap). Key exchange is the comma-separated "kex" setting, a constant
+# passed to JSch.setConfig or Session.setConfig, put into the Properties/Hashtable handed to
+# setConfig, or set as the jsch.kex system property; names here are SSH wire names, in list order.
+# The extension markers (ext-info-c, kex-strict-c-v00@openssh.com) are skipped; any other unlisted
+# name leaves the list alone, since it may be a key exchange the project registered. JSch's default
+# list leads with mlkem768x25519-sha256. ML-KEM runs on the JDK's own implementation from Java 24
+# (JSch registers com.jcraft.jsch.jce.MLKEM768 there) and through Bouncy Castle before, 1.84 or later
+# (1.81 to 1.83 lack the classes); sntrup761 always through Bouncy Castle; an entry JSch cannot run
+# is dropped with an INFO log. User keys are KeyPair.genKeyPair(jsch, type) with a KeyPair type id;
+# JSch has no post-quantum key type. Not covered yet (#150): server_host_key and
+# PubkeyAcceptedAlgorithms lists, OpenSSHConfig KexAlgorithms, lists built at run time,
+# setConfig(Hashtable) with a map built elsewhere.
+SSH_KEX_LIST	VULNERABLE	DH	KEY_ESTABLISHMENT	diffie-hellman-group14-sha256,diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group15-sha512,diffie-hellman-group16-sha512,diffie-hellman-group17-sha512,diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha1,diffie-hellman-group-exchange-sha256,diffie-hellman-group-exchange-sha224@ssh.com,diffie-hellman-group-exchange-sha384@ssh.com,diffie-hellman-group-exchange-sha512@ssh.com,diffie-hellman-group14-sha256@ssh.com,diffie-hellman-group14-sha224@ssh.com,diffie-hellman-group15-sha256@ssh.com,diffie-hellman-group15-sha384@ssh.com,diffie-hellman-group16-sha512@ssh.com,diffie-hellman-group16-sha384@ssh.com,diffie-hellman-group18-sha512@ssh.com
+SSH_KEX_LIST	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+SSH_KEX_LIST	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519-sha256,curve25519-sha256@libssh.org,curve448-sha512
+SSH_KEX_LIST	POST_QUANTUM	ML_KEM	-	mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384
+SSH_KEX_LIST	POST_QUANTUM	NTRU_PRIME	-	sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+JSCH_KEY_TYPE	VULNERABLE	RSA	SIGNATURE	RSA
+JSCH_KEY_TYPE	VULNERABLE	DSA	SIGNATURE	DSA
+JSCH_KEY_TYPE	VULNERABLE	EC	SIGNATURE	ECDSA
+JSCH_KEY_TYPE	VULNERABLE	EDDSA	SIGNATURE	ED25519,ED448
