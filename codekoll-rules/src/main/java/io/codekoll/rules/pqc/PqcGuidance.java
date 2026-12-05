@@ -56,6 +56,11 @@ final class PqcGuidance {
           + "be decrypted later. Put the hybrid group " + HYBRID_GROUP + " first and keep " + written
           + " as fallback: " + HYBRID_JDKS + " support it and enable it by default, so a list without "
           + "it turns it off. A JDK that lacks the group skips the name.";
+      case TLS_PROTOCOL -> "The protocol list " + written + " leaves out TLSv1.3, and every "
+          + "post-quantum TLS group, " + HYBRID_GROUP + " included, needs TLS 1.3: the key exchange "
+          + "stays classical and recorded traffic can be decrypted later. Add TLSv1.3 to the list: "
+          + HYBRID_JDKS + " then negotiate " + HYBRID_GROUP + " by default, and a named-group list set "
+          + "elsewhere must lead with it.";
       case TLS_CIPHER_SUITE -> written + " TLS 1.2 key exchange is quantum-vulnerable: recorded traffic "
           + "can be decrypted later, and TLS 1.2 cannot negotiate a post-quantum group. Prefer TLS 1.3 "
           + "suites (TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256): their key exchange follows the "

@@ -144,6 +144,14 @@ final class PqcSites {
       "jdk.tls.server.cipherSuites", RequestType.TLS_CIPHER_SUITE,
       "https.cipherSuites", RequestType.TLS_CIPHER_SUITE);
 
+  /**
+   * System properties holding a protocol list, read by the JDK with System.getProperty: a
+   * Security.setProperty of the same key changes nothing (verified on Oracle 27.0.1.1).
+   * {@code https.protocols} applies to HttpsURLConnection only.
+   */
+  private static final Set<String> PROTOCOL_PROPERTIES =
+      Set.of("jdk.tls.client.protocols", "jdk.tls.server.protocols", "https.protocols");
+
   private static final String SSL_PARAMETERS = "javax.net.ssl.SSLParameters";
   private static final List<String> SSL_ENDPOINTS =
       List.of("javax.net.ssl.SSLSocket", "javax.net.ssl.SSLServerSocket", "javax.net.ssl.SSLEngine");
@@ -164,7 +172,7 @@ final class PqcSites {
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
       "setSignatureSchemes", "setCipherSuites", "setEnabledCipherSuites", "setProperty",
-      "newSignatureMethod");
+      "newSignatureMethod", "setProtocols", "setEnabledProtocols");
 
   private static final List<String> SPEC_SIMPLE_NAMES = List.of("NamedParameterSpec",
       "ECGenParameterSpec", "ECParameterSpec", "RSAKeyGenParameterSpec", "DSAParameterSpec",
@@ -419,6 +427,16 @@ final class PqcSites {
             ? request(call, RequestType.TLS_CIPHER_SUITE, stringArray(first, ctx))
             : Optional.empty();
       }
+      case "setProtocols" -> {
+        return receiverIs(receiver, ctx, List.of(SSL_PARAMETERS))
+            ? protocols(call, constantArray(first, ctx))
+            : Optional.empty();
+      }
+      case "setEnabledProtocols" -> {
+        return receiverIs(receiver, ctx, SSL_ENDPOINTS)
+            ? protocols(call, constantArray(first, ctx))
+            : Optional.empty();
+      }
       case "setProperty" -> {
         return matchProperty(path, call, receiver, first, ctx);
       }
@@ -441,18 +459,30 @@ final class PqcSites {
       return Optional.empty();
     }
     @Nullable String property = constantString(key, ctx);
-    RequestType type = property == null ? null : TLS_PROPERTIES.get(property);
     @Nullable String value = constantString(new TreePath(path, call.getArguments().get(1)), ctx);
-    if (type == null || value == null) {
+    if (property == null || value == null) {
       return Optional.empty();
     }
-    return request(call, type, PqcCatalog.splitList(value));
+    if (PROTOCOL_PROPERTIES.contains(property)) {
+      return "java.lang.System".equals(owner)
+          ? protocols(call, PqcCatalog.splitList(value))
+          : Optional.empty();
+    }
+    RequestType type = TLS_PROPERTIES.get(property);
+    return type == null ? Optional.empty() : request(call, type, PqcCatalog.splitList(value));
   }
 
   private static Optional<Request> matchCreation(TreePath path, NewClassTree creation, RuleContext ctx) {
     @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
     if (simpleName == null) {
       return Optional.empty();
+    }
+    if (simpleName.contentEquals("SSLParameters")) {
+      // new SSLParameters(cipherSuites, protocols)
+      return creation.getArguments().size() == 2 && SSL_PARAMETERS.equals(
+              ctx.qualifiedNameOf(ctx.typeOf(path)))
+          ? protocols(creation, constantArray(new TreePath(path, creation.getArguments().get(1)), ctx))
+          : Optional.empty();
     }
     if (!isOneOf(simpleName, SPEC_SIMPLE_NAMES)) {
       return matchLibraryClass(path, creation, simpleName, ctx);
@@ -561,6 +591,30 @@ final class PqcSites {
         .or(() -> PqcCatalog.classify(RequestType.JOSE_KEY_MANAGEMENT, constant)
             .map(c -> new Request(select, RequestType.JOSE_KEY_MANAGEMENT,
                 List.of(new Named(constant, c)))));
+  }
+
+  /**
+   * A protocol list that rules out TLS 1.3, judged only whole: every name must be a version older
+   * than TLSv1.3. A list with TLSv1.3 needs nothing, and yields no request at all, so that it never
+   * counts as a post-quantum request elsewhere (the hybrid exemption). A DTLS version means a DTLS
+   * engine, where TLSv1.3 is not the fix. An element that is not a constant (the caller passes an
+   * empty list then) or a name the catalog does not know, a future version or a wrong case, could
+   * be the TLSv1.3 the list seems to lack. An empty array enables nothing and an empty property
+   * keeps the default, and neither is this rule's concern.
+   */
+  private static Optional<Request> protocols(Tree tree, List<String> written) {
+    if (written.isEmpty()) {
+      return Optional.empty();
+    }
+    List<Named> names = new ArrayList<>();
+    for (String name : written) {
+      Optional<Classification> classification = PqcCatalog.classify(RequestType.TLS_PROTOCOL, name);
+      if (classification.filter(Vulnerable.class::isInstance).isEmpty()) {
+        return Optional.empty();
+      }
+      names.add(new Named(name, classification.get()));
+    }
+    return Optional.of(new Request(tree, RequestType.TLS_PROTOCOL, names));
   }
 
   private static Optional<Request> request(Tree tree, RequestType type, List<String> written) {
@@ -697,29 +751,60 @@ final class PqcSites {
 
   /** Constant elements of an inline array, or of a final array variable declared in this unit. */
   private static List<String> stringArray(TreePath arg, RuleContext ctx) {
-    TreePath arrayPath = arg;
-    if (arg.getLeaf() instanceof IdentifierTree || arg.getLeaf() instanceof MemberSelectTree) {
-      if (!(ctx.trees().getElement(arg) instanceof VariableElement variable)
-          || !variable.getModifiers().contains(Modifier.FINAL)) {
-        return List.of();
-      }
-      @Nullable TreePath declaration = ctx.trees().getPath(variable);
-      if (declaration == null || !(declaration.getLeaf() instanceof VariableTree tree)
-          || tree.getInitializer() == null) {
-        return List.of();
-      }
-      arrayPath = new TreePath(declaration, tree.getInitializer());
-    }
-    if (!(arrayPath.getLeaf() instanceof NewArrayTree array) || array.getInitializers() == null) {
+    @Nullable TreePath arrayPath = arrayInitializer(arg, ctx);
+    if (arrayPath == null) {
       return List.of();
     }
     List<String> values = new ArrayList<>();
-    for (ExpressionTree element : array.getInitializers()) {
+    for (ExpressionTree element : ((NewArrayTree) arrayPath.getLeaf()).getInitializers()) {
       @Nullable String value = constantString(new TreePath(arrayPath, element), ctx);
       if (value != null) {
         values.add(value);
       }
     }
     return values;
+  }
+
+  /**
+   * Like {@link #stringArray}, but empty unless the array can be read and every element is a
+   * constant: a partial list is not a list a protocol check can judge.
+   */
+  private static List<String> constantArray(TreePath arg, RuleContext ctx) {
+    @Nullable TreePath arrayPath = arrayInitializer(arg, ctx);
+    if (arrayPath == null) {
+      return List.of();
+    }
+    List<String> values = new ArrayList<>();
+    for (ExpressionTree element : ((NewArrayTree) arrayPath.getLeaf()).getInitializers()) {
+      @Nullable String value = constantString(new TreePath(arrayPath, element), ctx);
+      if (value == null) {
+        return List.of();
+      }
+      values.add(value);
+    }
+    return values;
+  }
+
+  /**
+   * The path of an inline array with an initializer list ({@code new String[] {"a"}}, {@code {"a"}}),
+   * written at {@code arg} or as the initializer of the final variable {@code arg} names.
+   */
+  private static @Nullable TreePath arrayInitializer(TreePath arg, RuleContext ctx) {
+    TreePath arrayPath = arg;
+    if (arg.getLeaf() instanceof IdentifierTree || arg.getLeaf() instanceof MemberSelectTree) {
+      if (!(ctx.trees().getElement(arg) instanceof VariableElement variable)
+          || !variable.getModifiers().contains(Modifier.FINAL)) {
+        return null;
+      }
+      @Nullable TreePath declaration = ctx.trees().getPath(variable);
+      if (declaration == null || !(declaration.getLeaf() instanceof VariableTree tree)
+          || tree.getInitializer() == null) {
+        return null;
+      }
+      arrayPath = new TreePath(declaration, tree.getInitializer());
+    }
+    return arrayPath.getLeaf() instanceof NewArrayTree array && array.getInitializers() != null
+        ? arrayPath
+        : null;
   }
 }

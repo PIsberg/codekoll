@@ -14,6 +14,11 @@ enum RequestType {
   TLS_NAMED_GROUP,
   TLS_CIPHER_SUITE,
   TLS_SIGNATURE_SCHEME,
+  /**
+   * A TLS protocol version list, for example {@code SSLParameters.setProtocols}: without
+   * {@code TLSv1.3} it rules out every post-quantum group.
+   */
+  TLS_PROTOCOL,
   XML_SIGNATURE_METHOD,
   /** A JOSE/JWT library's signature algorithm constant, for example {@code RS256}. */
   JOSE_SIGNATURE,

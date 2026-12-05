@@ -27,6 +27,16 @@ class PqcCatalogTest {
         vulnerable(RequestType.SIGNATURE, "sha256withecdsa").canonicalName());
   }
 
+  /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
+  @Test
+  void tlsProtocolNamesMatchExactly() {
+    assertInstanceOf(PostQuantum.class, classify(RequestType.TLS_PROTOCOL, "TLSv1.3"));
+    assertEquals("TLSv1.2", vulnerable(RequestType.TLS_PROTOCOL, "TLSv1.2").canonicalName());
+    assertInstanceOf(NotAsymmetric.class, classify(RequestType.TLS_PROTOCOL, "DTLSv1.2"));
+    assertTrue(PqcCatalog.classify(RequestType.TLS_PROTOCOL, "tlsv1.2").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.TLS_PROTOCOL, "TLSv1.4").isEmpty());
+  }
+
   @Test
   void aliasesAndOidsResolveToTheirCanonicalEntry() {
     assertEquals("SHA1withDSA", vulnerable(RequestType.SIGNATURE, "DSS").canonicalName());

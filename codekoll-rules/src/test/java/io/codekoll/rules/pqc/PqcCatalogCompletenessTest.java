@@ -59,6 +59,12 @@ class PqcCatalogCompletenessTest {
     for (String group : groups) {
       requireClassified(RequestType.TLS_NAMED_GROUP, group, "TLS named group");
     }
+    for (String protocol : tls.getProtocols()) {
+      requireClassified(RequestType.TLS_PROTOCOL, protocol, "TLS protocol");
+    }
+    for (String protocol : SSLContext.getInstance("DTLS").getSupportedSSLParameters().getProtocols()) {
+      requireClassified(RequestType.TLS_PROTOCOL, protocol, "DTLS protocol");
+    }
     String[] schemes = tls.getSignatureSchemes();
     if (schemes == null) {
       // A null list means "provider default": nothing to enumerate, so the catalog's own list must

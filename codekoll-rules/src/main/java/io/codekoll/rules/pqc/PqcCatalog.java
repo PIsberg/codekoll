@@ -135,7 +135,7 @@ final class PqcCatalog {
     return Optional.ofNullable(TABLES.classes().get(simpleName));
   }
 
-  /** Upper-cased names with an explicit entry for {@code type}. */
+  /** Lookup keys with an explicit entry for {@code type}: upper-cased, except TLS protocol names. */
   static Set<String> names(RequestType type) {
     return Collections.unmodifiableSet(TABLE.getOrDefault(type, Map.of()).keySet());
   }
@@ -157,6 +157,10 @@ final class PqcCatalog {
 
   private static String key(RequestType type, String name) {
     String trimmed = name.trim();
+    if (type == RequestType.TLS_PROTOCOL) {
+      // The JDK matches protocol names exactly and rejects any other spelling.
+      return trimmed;
+    }
     if (type == RequestType.CIPHER) {
       int slash = trimmed.indexOf('/');
       trimmed = slash < 0 ? trimmed : trimmed.substring(0, slash).trim();
