@@ -40,6 +40,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeMirror;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -1956,17 +1957,34 @@ final class PqcSites {
    * The JCA factory a {@code getInstance} receiver stands for when it is Google Tink's
    * {@code EngineFactory<W, T>} (1.24.0, read with javap): {@code getInstance(name)} passes the name to
    * {@code T.getInstance} through Tink's provider list, so {@code EngineFactory.KEY_AGREEMENT}, a local
-   * or parameter of that type, or a new factory is the JCA factory {@code T} names. {@code Mac} and
-   * {@code MessageDigest} are not in {@link #FACTORIES}, so they stay silent.
+   * or parameter of that type, or a new factory is the JCA factory {@code T} names. The same holds for
+   * the {@code EngineWrapper<T>} it builds on and its classes ({@code new EngineWrapper.TKeyAgreement()
+   * .getInstance("ECDH", provider)} is {@code KeyAgreement.getInstance("ECDH", provider)}). The static
+   * type decides: a raw or wildcard receiver, a class of the project's own that implements or extends
+   * them, and a type variable stay silent. {@code Mac} and {@code MessageDigest} are not in
+   * {@link #FACTORIES}, so they stay silent.
    */
   private static @Nullable RequestType tinkEngineFactory(TreePath receiver, RuleContext ctx) {
-    return ctx.typeOf(receiver) instanceof DeclaredType declared
-        && declared.asElement() instanceof TypeElement owner
-        && owner.getSimpleName().contentEquals("EngineFactory") && inTink(owner)
-        && declared.getTypeArguments().size() == 2
-        && declared.getTypeArguments().get(1) instanceof DeclaredType engine
-        && engine.asElement() instanceof TypeElement engineType
-        ? FACTORIES.get(engineType.getQualifiedName().toString())
+    if (!(ctx.typeOf(receiver) instanceof DeclaredType declared
+        && declared.asElement() instanceof TypeElement owner && inTink(owner))) {
+      return null;
+    }
+    @Nullable TypeMirror engine = null;
+    if (owner.getSimpleName().contentEquals("EngineFactory") && declared.getTypeArguments().size() == 2) {
+      engine = declared.getTypeArguments().get(1);
+    } else if (owner.getSimpleName().contentEquals("EngineWrapper") && declared.getTypeArguments().size() == 1) {
+      engine = declared.getTypeArguments().get(0);
+    } else {
+      // A wrapper class: EngineWrapper.TKeyAgreement implements EngineWrapper<KeyAgreement>.
+      for (TypeMirror implemented : owner.getInterfaces()) {
+        if (implemented instanceof DeclaredType wrapper && wrapper.asElement() instanceof TypeElement type
+            && type.getSimpleName().contentEquals("EngineWrapper") && wrapper.getTypeArguments().size() == 1) {
+          engine = wrapper.getTypeArguments().get(0);
+        }
+      }
+    }
+    return engine instanceof DeclaredType engineType && engineType.asElement() instanceof TypeElement engineElement
+        ? FACTORIES.get(engineElement.getQualifiedName().toString())
         : null;
   }
 
