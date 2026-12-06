@@ -179,6 +179,10 @@ class PqcSignatureRuleTest {
             Signature.getInstance("SHA512WITHMLDSA65", "BC");
             Signature.getInstance("SHA256WITHRSAANDMLDSA", "BC");
             Signature.getInstance("SHA256WITHFOO", "BC");
+            Signature.getInstance("ECDSA", "BC"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("DSTU4145", "BC"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("GOST-3410-2012-256", "BC"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("AIMer-128f", "BC");
           }
         }
         """);

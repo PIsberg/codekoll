@@ -24,6 +24,8 @@ import java.util.Set;
 /**
  * Classifies algorithm names by request type, and library classes by simple name. Named entries
  * come from {@code pqc-catalog.tsv}: the JDK sections are generated from the JDK provider registry,
+ * with a few hand-written rows for third-party JCA names (Bouncy Castle's {@code ECDSA} signature and
+ * key pair generator, the EdDSA provider's {@code NONEwithEdDSA}),
  * the JOSE, library-class, Google Tink, Apache SSHD, Bouncy Castle OpenPGP and JSch sections are
  * written by hand from the libraries' jars.
  * Symmetric and post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
@@ -63,7 +65,8 @@ final class PqcCatalog {
       Map.entry("LMS", Family.HSS_LMS));
 
   /**
-   * Families only a third-party provider registers, matched by prefix: Bouncy Castle 1.83 has 13
+   * Families only a third-party provider registers, matched anywhere in the name (so
+   * {@code NONEWITHGOST-3410-2001} and {@code GOST3411WITHDSTU4145LE} count): Bouncy Castle 1.83 has 13
    * ECIES spellings and 20 SM2 ones, so listing each name would age badly. Verified against that
    * provider's registry. Anything not listed here stays unclassified and is never reported.
    */
@@ -76,9 +79,20 @@ final class PqcCatalog {
       Map.entry("SM2", Family.EC),
       // Bouncy Castle 1.87's SM9, SM9-KEM, SM9-SIGN, SM9-ENC (GM$Mappings).
       Map.entry("SM9", Family.PAIRING),
-      // Before GOST3410: the elliptic-curve variant contains the other name.
+      // Bouncy Castle 1.87's Ukrainian DSTU 4145, an elliptic-curve signature (DSTU4145, DSTU-4145-2002,
+      // GOST3411WITHDSTU4145LE).
+      Map.entry("DSTU4145", Family.EC),
+      Map.entry("DSTU-4145", Family.EC),
+      // Before GOST3410: the elliptic-curve variant contains the other name. The hyphenated spellings
+      // are Bouncy Castle 1.87 aliases: GOST R 34.10-2001 and later are elliptic-curve, GOST-3410 and
+      // GOST-3410-94 the 1994 discrete-log algorithm.
       Map.entry("ECGOST3410", Family.EC),
+      Map.entry("ECGOST-3410", Family.EC),
+      Map.entry("GOST-3410-2001", Family.EC),
+      Map.entry("GOST-3410-2012", Family.EC),
+      Map.entry("GOST-3410-2018", Family.EC),
       Map.entry("GOST3410", Family.DSA),
+      Map.entry("GOST-3410", Family.DSA),
       Map.entry("ELGAMAL", Family.DH));
 
   /**

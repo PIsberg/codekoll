@@ -84,6 +84,44 @@ class PqcCatalogTest {
         PqcCatalog.classifyListed(RequestType.SIGNATURE, "SHA256withECDSA"));
   }
 
+  /**
+   * Bouncy Castle 1.87's signature names with no digest part, and its DSTU 4145 and hyphenated GOST
+   * spellings, read with javap from its Mappings classes (#150).
+   */
+  @Test
+  void bouncyCastleBareAndRegionalSignatureNamesClassify() {
+    Map<String, Family> expected = new LinkedHashMap<>();
+    for (String name : List.of("ECDSA", "DETECDSA", "ECDDSA", "DSTU4145", "DSTU-4145", "DSTU-4145-2002",
+        "GOST3411WITHDSTU4145LE", "ECGOST-3410", "GOST-3410-2001", "NONEWITHGOST-3410-2001", "GOST-3410-2012-256",
+        "GOST-3410-2018-512")) {
+      expected.put(name, Family.EC);
+    }
+    for (String name : List.of("DDSA", "DETDSA", "GOST-3410", "GOST-3410-94")) {
+      expected.put(name, Family.DSA);
+    }
+    expected.put("RSA", Family.RSA);
+    expected.put("RAWRSA", Family.RSA);
+    expected.put("RSAPSS", Family.RSASSA_PSS);
+    expected.put("RAWRSAPSS", Family.RSASSA_PSS);
+    expected.put("RAWRSASSA-PSS", Family.RSASSA_PSS);
+    expected.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.SIGNATURE, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    });
+    // The regional families are tokens, so a key pair generator of the same name is key material,
+    // and the role follows the request type.
+    assertEquals(Family.EC, vulnerable(RequestType.KEY_PAIR_GENERATOR, "DSTU4145").family());
+    assertEquals(Family.EC, vulnerable(RequestType.KEY_PAIR_GENERATOR, "ECGOST-3410").family());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_AGREEMENT, "GOST-3410-2001").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.KEY_PAIR_GENERATOR, "GOST-3410").role());
+    // Bouncy Castle's EC key pair generators and factories by algorithm: KeyPairGenerator.getInstance("ECDSA", "BC").
+    for (RequestType type : List.of(RequestType.KEY_PAIR_GENERATOR, RequestType.KEY_FACTORY)) {
+      assertEquals(Family.EC, vulnerable(type, "ECDSA").family());
+      assertEquals(Family.EC, vulnerable(type, "ECDH").family());
+    }
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {
@@ -355,7 +393,7 @@ class PqcCatalogTest {
 
   /**
    * Names only a third-party provider registers, spelled as Bouncy Castle 1.83 registers them.
-   * Matched by family prefix because BC registers 13 ECIES spellings and 20 SM2 ones.
+   * Matched by family token anywhere in the name because BC registers 13 ECIES spellings and 20 SM2 ones.
    */
   @Test
   void providerSpecificClassicalNamesAreVulnerable() {

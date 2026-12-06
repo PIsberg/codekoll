@@ -530,7 +530,11 @@ Design record: `specs/001-pqc-migration-scanner/`.
 
 Scope: names the JDK defines, plus classical families only a third-party provider registers,
 matched by token because those providers spell each family many ways (ECIES, ECMQV, ECCDH, ECDHC,
-PLAIN-ECDSA, SM2, GOST3410, ECGOST3410, ElGamal; verified against Bouncy Castle 1.83). Their
+PLAIN-ECDSA, SM2, GOST3410, ECGOST3410, ElGamal; verified against Bouncy Castle 1.83; DSTU 4145 and the
+hyphenated GOST-3410 spellings, against Bouncy Castle 1.87). Bouncy Castle 1.87's signature names with
+no digest part (`ECDSA`, `DETECDSA`, `ECDDSA`, `DDSA`, `DETDSA`, `RSA`, `RAWRSA`, `RSAPSS`,
+`RAWRSAPSS`, `RAWRSASSA-PSS`) are catalog rows, as are its EC key pair generator and key factory
+names `ECDSA` and `ECDH`. Those providers'
 post-quantum spellings, including composites that pair one with a classical algorithm, classify as
 safe. The completeness test covers the JDK's providers only, since codekoll has no third-party
 provider on its test classpath. JOSE/JWT algorithm constants (`RS256`, `ES256`, `EdDSA`, `RSA-OAEP-256`,
@@ -554,9 +558,9 @@ them. Its signature part decides: RSA (RSASSA-PSS with PSS or an `AND` mask func
 `ANDMGF1` or `ANDSHAKE128`), ECDSA and its deterministic and CVC variants, ECNR, DSA, or a
 post-quantum prefix. A name whose parts are neither, or that names a post-quantum algorithm no part
 starts with (`SHA256WITHRSAANDMLDSA`), stays unclassified. The JDK completeness test checks without
-this grammar, so a new JDK signature name still needs a catalog row. Not yet: Bouncy Castle's bare
-signature names (`ECDSA`, `RSA`, `RAWRSA`, `RSAPSS`, `DETECDSA`, `DDSA`), DSTU 4145, and its
-hyphenated GOST aliases.
+this grammar, so a new JDK signature name still needs a catalog row. Not yet: Bouncy Castle's
+`AlgorithmParameters` names `RSAPSS`, `RAWRSAPSS`, `NONEWITHRSAPSS` and `SHA256WITHRSAANDMGF1`, its
+KDF key agreements (`ECDHWITHSHA256KDF`), and its `IES` and `DHIES` ciphers.
 
 ### 6.12 Pack `dead-code`
 
