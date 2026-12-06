@@ -120,6 +120,16 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.TLS_PROTOCOL, "TLSv1.4").isEmpty());
   }
 
+  /** Tink looks a template name up exactly and throws on any other spelling (#150). */
+  @Test
+  void tinkTemplateNamesMatchExactly() {
+    assertEquals(Family.EDDSA, vulnerable(RequestType.TINK_TEMPLATE_NAME, "ED25519WithRawOutput").family());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.TINK_TEMPLATE_NAME, "ML_DSA_65"));
+    assertTrue(PqcCatalog.classify(RequestType.TINK_TEMPLATE_NAME, "ED25519WITHRAWOUTPUT").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.TINK_TEMPLATE_NAME, "ecdsa_p256").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.TINK_TEMPLATE_NAME, "AES128_GCM").isEmpty());
+  }
+
   @Test
   void aliasesAndOidsResolveToTheirCanonicalEntry() {
     assertEquals("SHA1withDSA", vulnerable(RequestType.SIGNATURE, "DSS").canonicalName());

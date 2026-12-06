@@ -256,8 +256,9 @@ final class PqcGuidance {
           + "both through Conscrypt, which must be on the classpath, and registers them in "
           + "SignatureConfig2026.get() (ML-DSA alone also through MlDsaSignKeyManager.registerPair()).";
       case TINK_JWT_SIGNATURE -> written + " JWT signatures" + threat + "Tink 1.24 has "
-          + "JwtMlDsaParameters (ML-DSA-65 per RFC 9964): move to it once every verifier supports it, "
-          + "and keep tokens short-lived meanwhile.";
+          + "JwtMlDsaParameters (ML-DSA-65 per RFC 9964; KeyTemplates.get(\"JWT_ML_DSA_65\") once "
+          + "JwtSignatureConfig.register() has run): move to it once every verifier supports it, and keep "
+          + "tokens short-lived meanwhile.";
       case SSH_SIGNATURE -> written + " SSH signatures" + threat + "Apache SSHD 2.20.1 has no "
           + "post-quantum signature algorithm, so nothing can replace " + written + " yet: list the "
           + "host and user keys it signs with, which will need ML-DSA replacements once SSH defines "
