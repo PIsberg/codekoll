@@ -186,6 +186,18 @@ final class PqcSites {
   private static final List<String> JOSE_TYPES =
       List.of("SignatureAlgorithm", "JWSAlgorithm", "JWEAlgorithm", "SIG", "KEY");
 
+  /**
+   * Apache SSHD's {@code SecurityUtils} wrappers of the asymmetric JCA factories (2.20.1, read with
+   * javap): {@code getKeyPairGenerator("RSA")} is {@code KeyPairGenerator.getInstance("RSA")} through
+   * SSHD's provider registrar, so each is the request its factory's {@code getInstance} is.
+   * {@code getMac} and {@code getMessageDigest} pick no asymmetric algorithm.
+   */
+  private static final Map<String, RequestType> SSHD_SECURITY_FACTORIES = Map.of(
+      "getKeyPairGenerator", RequestType.KEY_PAIR_GENERATOR, "getSignature", RequestType.SIGNATURE,
+      "getKeyAgreement", RequestType.KEY_AGREEMENT, "getCipher", RequestType.CIPHER,
+      "getKeyFactory", RequestType.KEY_FACTORY, "getAlgorithmParameters", RequestType.ALGORITHM_PARAMETERS);
+  private static final List<String> SSHD_SECURITY_METHODS = List.copyOf(SSHD_SECURITY_FACTORIES.keySet());
+
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
       "setSignatureSchemes", "setCipherSuites", "setEnabledCipherSuites", "setProperty",
@@ -647,6 +659,10 @@ final class PqcSites {
     Optional<Request> bls = matchBlsScheme(path, call, ctx);
     if (bls.isPresent()) {
       return bls;
+    }
+    Optional<Request> sshdFactory = matchSshdSecurityFactory(path, call, ctx);
+    if (sshdFactory.isPresent()) {
+      return sshdFactory;
     }
     if (call.getMethodSelect() instanceof IdentifierTree bare) {
       Optional<Request> tink = matchTinkStaticCall(path, call, bare, ctx);
@@ -1595,6 +1611,29 @@ final class PqcSites {
       name = "ecdsa-sha2-nistp" + field.getSimpleName().toString().substring("ECDSA_SHA2_NISTP".length());
     }
     return name != null && SSHD_KEY_TYPES.contains(PqcCatalog.folded(name)) ? name : null;
+  }
+
+  /**
+   * {@code SecurityUtils.getKeyPairGenerator("RSA")} and the other {@link #SSHD_SECURITY_FACTORIES},
+   * qualified or statically imported, with the method resolved to SSHD's own {@code SecurityUtils}.
+   */
+  private static Optional<Request> matchSshdSecurityFactory(TreePath path, MethodInvocationTree call,
+      RuleContext ctx) {
+    ExpressionTree select = call.getMethodSelect();
+    @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
+        : select instanceof IdentifierTree identifier ? identifier.getName() : null;
+    if (method == null || call.getArguments().size() != 1 || !isOneOf(method, SSHD_SECURITY_METHODS)) {
+      return Optional.empty();
+    }
+    RequestType type = SSHD_SECURITY_FACTORIES.getOrDefault(method.toString(), RequestType.SIGNATURE);
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    if (!(element instanceof ExecutableElement executable && executable.getModifiers().contains(Modifier.STATIC)
+        && executable.getEnclosingElement() instanceof TypeElement owner
+        && owner.getSimpleName().contentEquals("SecurityUtils")
+        && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE))) {
+      return Optional.empty();
+    }
+    return request(call, type, single(new TreePath(path, call.getArguments().get(0)), ctx));
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
