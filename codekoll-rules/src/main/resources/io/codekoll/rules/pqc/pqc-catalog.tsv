@@ -461,21 +461,26 @@ TINK_TEMPLATE_NAME	VULNERABLE	XDH	KEY_ESTABLISHMENT	DHKEM_X25519_HKDF_SHA256_HKD
 # post-quantum one in the same ordered list or array is the fallback and stays silent.
 # BaseBuilder.DEFAULT_KEX_PREFERENCE leads with sntrup761x25519 and mlkem768x25519, both run through
 # Bouncy Castle. SSHD has no post-quantum signature. A list parsed from wire names
-# (BuiltinDHFactories.parseDHFactoriesList("...")) is classified by the SSH_KEX_LIST section below.
+# (BuiltinDHFactories.parseDHFactoriesList("...")) is judged by the SSH_KEX_LIST rules below. Each
+# row also lists the SSH wire names of its constants (each enum's static initializer), which SSHD
+# resolves ignoring case, as the section's keys do: a parsed list, a name picked with fromFactoryName
+# or resolveFactory, and a signature list given to BuiltinSignatures.parseSignatureList,
+# SshConfigFileReader.configureSignatures or a manager's setSignatureFactoriesNameList/Names are
+# classified here, so a name only JSch knows (ssh-ed448, the @ssh.com names) names no SSHD factory.
 # Not covered yet (#150): KeyPairProvider.SSH_RSA and the other key type strings,
 # parseDHFactoriesList(Collection) or of a String[], a statically imported parseDHFactoriesList,
-# fromFactoryName/resolveFactory, a statically imported configureKeyExchanges, and the KexAlgorithms
+# a statically imported configureKeyExchanges, and the KexAlgorithms
 # config property read by SshConfigFileReader.configureKeyExchanges(manager, PropertyResolver, ...).
 # A constant statically imported and used bare is matched like a qualified one.
-SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256
-SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521
-SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448
-SSH_KEX	POST_QUANTUM	ML_KEM	-	mlkem768x25519,mlkem768nistp256,mlkem1024nistp384
-SSH_KEX	POST_QUANTUM	NTRU_PRIME	-	sntrup761x25519,sntrup761x25519_openssh
-SSH_SIGNATURE	VULNERABLE	DSA	SIGNATURE	dsa,dsa_cert
-SSH_SIGNATURE	VULNERABLE	RSA	SIGNATURE	rsaSHA256,rsa,rsa_cert,rsaSHA256_cert,rsaSHA512,rsaSHA512_cert
-SSH_SIGNATURE	VULNERABLE	EC	SIGNATURE	nistp256,nistp256_cert,nistp384,nistp384_cert,nistp521,nistp521_cert,sk_ecdsa_sha2_nistp256
-SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519
+SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256,diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group14-sha256,diffie-hellman-group15-sha512,diffie-hellman-group16-sha512,diffie-hellman-group17-sha512,diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha1,diffie-hellman-group-exchange-sha256
+SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448,curve25519-sha256,curve25519-sha256@libssh.org,curve448-sha512
+SSH_KEX	POST_QUANTUM	ML_KEM	-	mlkem768x25519,mlkem768nistp256,mlkem1024nistp384,mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384
+SSH_KEX	POST_QUANTUM	NTRU_PRIME	-	sntrup761x25519,sntrup761x25519_openssh,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+SSH_SIGNATURE	VULNERABLE	DSA	SIGNATURE	dsa,dsa_cert,ssh-dss,ssh-dss-cert-v01@openssh.com
+SSH_SIGNATURE	VULNERABLE	RSA	SIGNATURE	rsaSHA256,rsa,rsa_cert,rsaSHA256_cert,rsaSHA512,rsaSHA512_cert,ssh-rsa,ssh-rsa-cert-v01@openssh.com,rsa-sha2-256,rsa-sha2-256-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-512-cert-v01@openssh.com
+SSH_SIGNATURE	VULNERABLE	EC	SIGNATURE	nistp256,nistp256_cert,nistp384,nistp384_cert,nistp521,nistp521_cert,sk_ecdsa_sha2_nistp256,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com
+SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519,ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com
 
 # Bouncy Castle OpenPGP 1.87 (org.bouncycastle:bcpg-jdk18on, the latest release on Maven Central on
 # 2026-12-05; every name read from that jar with javap). OpenPGP picks an algorithm by integer id
@@ -538,9 +543,10 @@ SSH_KEX_LIST	POST_QUANTUM	NTRU_PRIME	-	sntrup761x25519-sha512,sntrup761x25519-sh
 # "PubkeyAcceptedAlgorithms", "PubkeyAcceptedKeyTypes" and "ca_signature_algorithms" settings (and the
 # jsch.server_host_key, jsch.client_pubkey and jsch.ca_signature_algorithms system properties) take
 # them: one constant string, which JSch splits on ',' without trimming and compares exactly, so names
-# match exactly here and an entry with spaces around it names nothing and is skipped. Every name JSch 2.28.9 maps to a signature class, and
-# every OpenSSH certificate type it knows (OpenSshCertificateKeyTypes), is classical (read with
-# javap); an unknown entry may be a signature the project registered, and leaves the list alone.
+# match exactly here and an entry with spaces around it names nothing and is skipped. Every name
+# JSch 2.28.9 maps to a signature class, and every OpenSSH certificate type it knows
+# (OpenSshCertificateKeyTypes), is classical (read with javap); an unknown entry may be a signature
+# the project registered, and leaves the list alone.
 SSH_SIGNATURE_LIST	VULNERABLE	RSA	SIGNATURE	ssh-rsa,rsa-sha2-256,rsa-sha2-512,ssh-rsa-sha224@ssh.com,ssh-rsa-sha256@ssh.com,ssh-rsa-sha384@ssh.com,ssh-rsa-sha512@ssh.com,ssh-rsa-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com
 SSH_SIGNATURE_LIST	VULNERABLE	DSA	SIGNATURE	ssh-dss,ssh-dss-cert-v01@openssh.com
 SSH_SIGNATURE_LIST	VULNERABLE	EC	SIGNATURE	ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com

@@ -41,6 +41,7 @@ class PqcJschSignatureListTest {
           session.setConfig("server_host_key", "ssh-ed25519,my-signature@example.com");
           session.setConfig("server_host_key", "SSH-ED25519");
           session.setConfig("server_host_key", fromConfig);
+          session.setConfig("PubkeyAcceptedAlgorithms", "sk-ssh-ed25519@openssh.com");
           session.setConfig("prefer_known_host_key_types", "yes");
           Security.setProperty("jsch.server_host_key", "ssh-rsa");
           session.setConfig("ca_signature_algorithms", "rsa-sha2-512"); // sig

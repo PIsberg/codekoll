@@ -144,6 +144,22 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, "sk-ssh-ed25519@openssh.com").isEmpty());
   }
 
+  /**
+   * The SSHD sections list each constant's wire name beside it (read with javap from 2.20.1), resolved
+   * ignoring case as SSHD does; a name only JSch knows names no SSHD factory.
+   */
+  @Test
+  void sshdWireNamesClassify() {
+    assertEquals(Family.XDH, vulnerable(RequestType.SSH_KEX, "CURVE25519-SHA256").family());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX, "mlkem768x25519-sha256"));
+    assertTrue(PqcCatalog.classify(RequestType.SSH_KEX, "diffie-hellman-group14-sha256@ssh.com").isEmpty());
+    assertEquals(Family.EC, vulnerable(RequestType.SSH_SIGNATURE, "sk-ecdsa-sha2-nistp256@openssh.com").family());
+    assertEquals(Family.RSA, vulnerable(RequestType.SSH_SIGNATURE, "rsa-sha2-512-cert-v01@openssh.com").family());
+    assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE, "ssh-ed448").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE, "ssh-rsa-sha256@ssh.com").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, "sk-ssh-ed25519@openssh.com").isEmpty());
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

@@ -1,0 +1,171 @@
+package io.codekoll.rules.pqc;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.codekoll.api.Finding;
+import io.codekoll.api.Rule;
+import io.codekoll.engine.testing.RuleTestHarness;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Apache SSHD 2.20.1 algorithms chosen by SSH wire name (#150), read with javap:
+ * {@code BuiltinSignatures.parseSignatureList(String | String...)} and
+ * {@code SshConfigFileReader.configureSignatures(manager, "...", lenient, ignoreUnsupported)}, which
+ * parses with it, are signature lists; {@code fromFactoryName(name)} and {@code resolveFactory(name)}
+ * on BuiltinDHFactories and BuiltinSignatures pick one factory, like the constant of that name. SSHD
+ * resolves names ignoring case and splits lists on ',' without trimming. The stand-ins carry SSHD's
+ * package, which the matcher requires.
+ */
+class PqcSshdWireNameTest {
+
+  private static final String SOURCE = """
+      package org.apache.sshd.common;
+      import java.util.List;
+      class T1 {
+        enum BuiltinDHFactories {
+          curve25519, mlkem768x25519;
+          static BuiltinDHFactories fromFactoryName(String name) { return null; }
+          static Object parseDHFactoriesList(String list) { return null; }
+          static Object resolveFactory(String name) { return null; }
+        }
+        enum BuiltinSignatures {
+          ed25519;
+          static BuiltinSignatures fromFactoryName(String name) { return null; }
+          static Object resolveFactory(String name) { return null; }
+          static Object parseSignatureList(String list) { return null; }
+          static Object parseSignatureList(String... names) { return null; }
+          boolean isSupported() { return true; }
+        }
+        interface SignatureFactoriesManager {
+          default void setSignatureFactoriesNameList(String names) {}
+          default void setSignatureFactoriesNames(String... names) {}
+        }
+        static class SshClient implements SignatureFactoriesManager {
+          List<Object> getKeyExchangeFactories() { return null; }
+        }
+        static final class SshConfigFileReader {
+          static <M> M configureSignatures(M manager, String list, boolean lenient, boolean ignore) { return manager; }
+        }
+        void signatures(Object manager, String fromConfig) {
+          BuiltinSignatures.parseSignatureList("ssh-ed25519,rsa-sha2-512"); // sig
+          BuiltinSignatures.parseSignatureList("ecdsa-sha2-nistp256", "sk-ssh-ed25519@openssh.com"); // sig
+          BuiltinSignatures.parseSignatureList("SSH-ED25519"); // sig
+          BuiltinSignatures.parseSignatureList("ssh-ed25519,my-signature@example.com");
+          BuiltinSignatures.parseSignatureList(" ssh-rsa");
+          BuiltinSignatures.parseSignatureList(fromConfig);
+          SshConfigFileReader.configureSignatures(manager, "rsa-sha2-256", true, true); // sig
+          BuiltinSignatures.fromFactoryName("ssh-rsa"); // sig
+          BuiltinSignatures.resolveFactory("ecdsa-sha2-nistp384-cert-v01@openssh.com"); // sig
+          boolean supported = BuiltinSignatures.fromFactoryName("ssh-dss").isSupported();
+          BuiltinSignatures.fromFactoryName(fromConfig);
+          BuiltinSignatures.fromFactoryName("my-signature@example.com");
+          BuiltinSignatures.fromFactoryName("ssh-ed448");
+          BuiltinSignatures.parseSignatureList("ssh-rsa", "ssh-rsa,ssh-dss");
+          boolean found = BuiltinSignatures.fromFactoryName("ssh-rsa") != null;
+        }
+        void managers(SshClient client, List<Object> factories) {
+          client.setSignatureFactoriesNameList("ssh-ed25519,ecdsa-sha2-nistp256"); // sig
+          client.setSignatureFactoriesNames("rsa-sha2-512", "ssh-ed25519"); // sig
+          client.setSignatureFactoriesNames(" ssh-rsa");
+          factories.remove(BuiltinSignatures.fromFactoryName("ssh-rsa"));
+          List.of(BuiltinSignatures.fromFactoryName("ssh-rsa"), BuiltinSignatures.ed25519); // sig
+        }
+        void kex1() {
+          BuiltinDHFactories.fromFactoryName("curve25519-sha256"); // kex
+        }
+        void kex2() {
+          BuiltinDHFactories.resolveFactory("ecdh-sha2-nistp256"); // kex
+        }
+        void kex3() {
+          BuiltinDHFactories.fromFactoryName("mlkem768x25519-sha256");
+        }
+        void kex4() {
+          List.of(BuiltinDHFactories.fromFactoryName("mlkem768x25519-sha256"), BuiltinDHFactories.curve25519);
+        }
+        void kex5() {
+          List.of(BuiltinDHFactories.fromFactoryName("curve25519-sha256"), BuiltinDHFactories.mlkem768x25519); // kex
+        }
+        void kex6() {
+          Object postQuantum = BuiltinDHFactories.fromFactoryName("mlkem768x25519-sha256");
+          BuiltinDHFactories.fromFactoryName("curve25519-sha256");
+        }
+        void kexJca() throws Exception {
+          Object postQuantum = BuiltinDHFactories.fromFactoryName("mlkem768x25519-sha256");
+          javax.crypto.KeyAgreement.getInstance("X25519"); // jca
+        }
+        void kexDefaults(SshClient client) {
+          client.getKeyExchangeFactories();
+          BuiltinDHFactories.fromFactoryName("curve25519-sha256");
+        }
+        void kexJschOnly() {
+          BuiltinDHFactories.fromFactoryName("diffie-hellman-group14-sha256@ssh.com");
+        }
+        void kexJschOnlyList() {
+          BuiltinDHFactories.parseDHFactoriesList("diffie-hellman-group14-sha256@ssh.com");
+        }
+        void kex7() {
+          BuiltinDHFactories.fromFactoryName("my-kex@example.com");
+          boolean supported = BuiltinDHFactories.fromFactoryName("ecdh-sha2-nistp384").equals(null);
+        }
+      }
+      """;
+
+  @Test
+  void reportsFactoriesChosenByWireName() {
+    assertTagged("org.apache.sshd.common.T1", SOURCE);
+  }
+
+  @Test
+  void givesSshdAdvice() {
+    List<String> signatures = messages(new PqcSignatureRule());
+    assertTrue(signatures.get(0).startsWith("ssh-ed25519, rsa-sha2-512 SSH signatures")
+        && signatures.get(0).contains("Apache SSHD 2.20.1 has no post-quantum signature"), signatures.get(0));
+    List<String> kex = messages(new PqcKeyExchangeRule());
+    assertTrue(kex.get(0).startsWith("curve25519-sha256 ") && kex.get(0).contains("SSHD"), kex.get(0));
+    assertTrue(kex.get(2).startsWith("curve25519-sha256 is listed before the post-quantum"), kex.get(2));
+  }
+
+  /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
+  @Test
+  void ignoresTheSameNamesOutsideSshd() {
+    String source = SOURCE.replace("package org.apache.sshd.common;", "package com.example.ssh;")
+        .replaceAll(" // (sig|kex)", "");
+    assertTagged("com.example.ssh.T1", source);
+  }
+
+  private static List<String> messages(Rule rule) {
+    return RuleTestHarness.run(rule, "org.apache.sshd.common.T1", SOURCE).findings().stream()
+        .map(Finding::message).toList();
+  }
+
+  private static void assertTagged(String className, String source) {
+    assertEquals(tagged(source, "// sig"), lines(new PqcSignatureRule(), className, source), "signature");
+    Set<Long> kex = tagged(source, "// kex");
+    kex.addAll(tagged(source, "// jca"));
+    assertEquals(kex, lines(new PqcKeyExchangeRule(), className, source), "key exchange");
+    assertEquals(Set.of(), lines(new PqcKeyMaterialRule(), className, source), "key material");
+  }
+
+  private static Set<Long> lines(Rule rule, String className, String source) {
+    var result = RuleTestHarness.run(rule, className, source);
+    assertTrue(result.skippedFiles().isEmpty(), result.skippedFiles()::toString);
+    assertTrue(result.ruleFailures().isEmpty(), result.ruleFailures()::toString);
+    return result.findings().stream().map(Finding::line).collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static Set<Long> tagged(String source, String tag) {
+    Set<Long> lines = new TreeSet<>();
+    String[] text = source.split("\n", -1);
+    for (int i = 0; i < text.length; i++) {
+      if (text[i].endsWith(tag)) {
+        lines.add(i + 1L);
+      }
+    }
+    return lines;
+  }
+}
