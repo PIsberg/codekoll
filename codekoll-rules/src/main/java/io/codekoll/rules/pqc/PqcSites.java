@@ -238,6 +238,12 @@ final class PqcSites {
   private static final String SSHD_PARSE_LIST = "parseDHFactoriesList";
   private static final String SSHD_CONFIG_READER = "SshConfigFileReader";
   private static final String SSHD_CONFIGURE_KEX = "configureKeyExchanges";
+  private static final String SSHD_SIGNATURE_OWNER = "BuiltinSignatures";
+  private static final String SSHD_PARSE_SIGNATURES = "parseSignatureList";
+  private static final String SSHD_CONFIGURE_SIGNATURES = "configureSignatures";
+  private static final String SSHD_SIGNATURE_MANAGER = "SignatureFactoriesManager";
+  /** Static methods of BuiltinDHFactories and BuiltinSignatures that pick one factory by wire name. */
+  private static final List<String> SSHD_LOOKUPS = List.of("fromFactoryName", "resolveFactory");
   private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
   /** Calls on an algorithm constant that read it instead of choosing it. */
   private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
@@ -414,7 +420,7 @@ final class PqcSites {
   static boolean enclosingMethodNamesSshdPostQuantum(TreePath path, RuleContext ctx) {
     return anyInEnclosingMethod(path, site -> {
       Tree leaf = site.getLeaf();
-      if (isConstantSite(leaf)) {
+      if (isConstantSite(leaf) || isSshdLookup(leaf)) {
         return match(site, ctx)
             .filter(request -> request.type() == RequestType.SSH_KEX && request.allPostQuantum())
             .isPresent();
@@ -624,6 +630,12 @@ final class PqcSites {
       }
       if (library.isEmpty()) {
         library = matchSshdKexList(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchSshdSignatureList(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchSshdLookup(path, call, factory, ctx);
       }
       if (library.isPresent()) {
         return library;
@@ -1288,13 +1300,14 @@ final class PqcSites {
    * so the whole list is left alone.
    */
   private static Optional<Request> kexList(Tree site, String value) {
-    return kexList(site, PqcCatalog.splitList(value));
+    return kexList(site, PqcCatalog.splitList(value), RequestType.SSH_KEX_LIST);
   }
 
-  private static Optional<Request> kexList(Tree site, List<String> entries) {
+  /** The list's names classified by {@code section}: SSH_KEX_LIST for JSch, SSH_KEX for SSHD's names. */
+  private static Optional<Request> kexList(Tree site, List<String> entries, RequestType section) {
     List<Named> names = new ArrayList<>();
     for (String name : entries) {
-      Optional<Classification> classification = PqcCatalog.classify(RequestType.SSH_KEX_LIST, name);
+      Optional<Classification> classification = PqcCatalog.classify(section, name);
       if (classification.isPresent()) {
         names.add(new Named(name, classification.get()));
       } else if (!KEX_MARKERS.contains(name)) {
@@ -1349,16 +1362,117 @@ final class PqcSites {
     return element != null && element.getEnclosingElement() instanceof TypeElement type
             && type.getSimpleName().contentEquals(owner)
             && type.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
-        ? kexList(call, entries)
+        ? kexList(call, entries, RequestType.SSH_KEX)
         : Optional.empty();
   }
 
   /**
-   * Whether {@code tree} is an SSHD key exchange list parsed from wire names, not a JSch setting. The
-   * method name suffices for a matched request: matchSshdKexList is the only matcher that makes an
-   * SSH_KEX_LIST request at a parseDHFactoriesList or configureKeyExchanges call, and JSch's come
-   * from setConfig, put and setProperty.
+   * {@code BuiltinSignatures.parseSignatureList("ssh-ed25519,rsa-sha2-512")}, the names as separate
+   * constant arguments, or the same string given to
+   * {@code SshConfigFileReader.configureSignatures(manager, "...", lenient, ignoreUnsupported)} or a
+   * manager's {@code setSignatureFactoriesNameList("...")} (names as arguments:
+   * {@code setSignatureFactoriesNames}), which parse it so: an SSHD signature list. SSHD splits on ','
+   * without trimming and resolves each entry
+   * ignoring case, so an entry with spaces around it, or an empty one, is skipped. An unknown name may
+   * be an extension the project registered, so it leaves the list alone.
    */
+  private static Optional<Request> matchSshdSignatureList(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    Name method = select.getIdentifier();
+    List<? extends ExpressionTree> arguments = call.getArguments();
+    String owner;
+    List<String> entries = new ArrayList<>();
+    if (method.contentEquals(SSHD_PARSE_SIGNATURES) && !arguments.isEmpty()) {
+      owner = SSHD_SIGNATURE_OWNER;
+      for (ExpressionTree argument : arguments) {
+        @Nullable String value = constantString(new TreePath(path, argument), ctx);
+        if (value == null) {
+          return Optional.empty();
+        }
+        entries.addAll(arguments.size() == 1 ? Arrays.asList(value.split(",", -1)) : List.of(value));
+      }
+    } else if (method.contentEquals(SSHD_CONFIGURE_SIGNATURES) && arguments.size() == 4
+        || method.contentEquals("setSignatureFactoriesNameList") && arguments.size() == 1) {
+      owner = arguments.size() == 4 ? SSHD_CONFIG_READER : SSHD_SIGNATURE_MANAGER;
+      ExpressionTree list = arguments.get(arguments.size() == 4 ? 1 : 0);
+      @Nullable String value = constantString(new TreePath(path, list), ctx);
+      if (value == null) {
+        return Optional.empty();
+      }
+      entries.addAll(Arrays.asList(value.split(",", -1)));
+    } else if (method.contentEquals("setSignatureFactoriesNames") && !arguments.isEmpty()) {
+      // One name per argument; the Collection overload has no constant to read.
+      owner = SSHD_SIGNATURE_MANAGER;
+      for (ExpressionTree argument : arguments) {
+        @Nullable String value = constantString(new TreePath(path, argument), ctx);
+        if (value == null) {
+          return Optional.empty();
+        }
+        entries.add(value);
+      }
+    } else {
+      return Optional.empty();
+    }
+    entries.removeIf(entry -> entry.isEmpty() || !entry.equals(entry.strip()));
+    if (entries.isEmpty() || !isSshdMethod(path, select, owner, ctx)) {
+      return Optional.empty();
+    }
+    List<Named> names = new ArrayList<>();
+    for (String entry : entries) {
+      Optional<Classification> classification = sshdSignatureName(entry);
+      if (classification.isEmpty()) {
+        return Optional.empty();
+      }
+      names.add(new Named(entry, classification.get()));
+    }
+    return Optional.of(new Request(call, RequestType.SSH_SIGNATURE, names));
+  }
+
+  /**
+   * {@code BuiltinDHFactories.fromFactoryName("curve25519-sha256")} or {@code resolveFactory(...)}, and
+   * the same on BuiltinSignatures: one factory picked by wire name, judged like the constant of that
+   * name. A lookup that is only read ({@code fromFactoryName("ssh-rsa").isSupported()}) chooses
+   * nothing, and an unknown name may be an extension the project registered.
+   */
+  private static Optional<Request> matchSshdLookup(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || call.getArguments().size() != 1 || readsConstant(path)) {
+      return Optional.empty();
+    }
+    @Nullable String name = constantString(new TreePath(path, call.getArguments().get(0)), ctx);
+    if (name == null) {
+      return Optional.empty();
+    }
+    RequestType type;
+    Optional<Classification> classification;
+    if (isSshdMethod(path, select, SSHD_KEX_OWNER, ctx)) {
+      type = RequestType.SSH_KEX;
+      classification = PqcCatalog.classify(RequestType.SSH_KEX, name);
+    } else if (isSshdMethod(path, select, SSHD_SIGNATURE_OWNER, ctx)) {
+      type = RequestType.SSH_SIGNATURE;
+      classification = sshdSignatureName(name);
+    } else {
+      return Optional.empty();
+    }
+    return classification.map(found -> new Request(call, type, List.of(new Named(name, found))));
+  }
+
+  /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
+  private static boolean isSshdMethod(TreePath path, MemberSelectTree select, String owner, RuleContext ctx) {
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    return element != null && element.getEnclosingElement() instanceof TypeElement type
+        && type.getSimpleName().contentEquals(owner)
+        && type.getQualifiedName().toString().startsWith(SSHD_PACKAGE);
+  }
+
+  /**
+   * An SSH signature wire name as SSHD resolves it, ignoring case: the SSH_SIGNATURE section lists each
+   * constant's wire name beside it, so a name only JSch knows names no SSHD factory.
+   */
+  private static Optional<Classification> sshdSignatureName(String name) {
+    return PqcCatalog.classify(RequestType.SSH_SIGNATURE, name);
+  }
+
   /**
    * Whether {@code tree} is {@code SshConfigFileReader.configureKeyExchanges(manager, "...", ...)}, which
    * replaces the manager's key exchange list with the one it parses.
@@ -1368,6 +1482,18 @@ final class PqcSites {
         && select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX);
   }
 
+  /** Whether {@code tree} is a {@code fromFactoryName}/{@code resolveFactory} call: one factory by name. */
+  private static boolean isSshdLookup(Tree tree) {
+    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
+        && isOneOf(select.getIdentifier(), SSHD_LOOKUPS);
+  }
+
+  /**
+   * Whether {@code tree} is an SSHD key exchange list parsed from wire names, not a JSch setting. The
+   * method name suffices for a matched request: matchSshdKexList is the only matcher that makes an
+   * SSH_KEX_LIST request at a parseDHFactoriesList or configureKeyExchanges call, and JSch's come
+   * from setConfig, put and setProperty.
+   */
   static boolean isSshdKexList(Tree tree) {
     return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
         && (select.getIdentifier().contentEquals(SSHD_PARSE_LIST)

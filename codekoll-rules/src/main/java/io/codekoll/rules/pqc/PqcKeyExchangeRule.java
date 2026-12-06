@@ -181,6 +181,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
                     other -> other.type() != RequestType.TLS_NAMED_GROUP
                         && other.type() != RequestType.OPENPGP
                         && other.type() != RequestType.SSH_KEX_LIST
+                        && other.type() != RequestType.SSH_KEX
                         && other.selectsPostQuantum(Family.ML_KEM)))
             .ifPresent(request -> {
               @Nullable String message = message(request, ctx);

@@ -62,9 +62,16 @@ enum RequestType {
    * registry does.
    */
   TINK_TEMPLATE_NAME,
-  /** An Apache SSHD key exchange constant, for example {@code BuiltinDHFactories.curve25519}. */
+  /**
+   * An Apache SSHD key exchange constant, for example {@code BuiltinDHFactories.curve25519}, or the
+   * factory picked by wire name with {@code fromFactoryName("curve25519-sha256")}.
+   */
   SSH_KEX,
-  /** An Apache SSHD signature constant, for example {@code BuiltinSignatures.ed25519}. */
+  /**
+   * An Apache SSHD signature constant, for example {@code BuiltinSignatures.ed25519}, or signatures
+   * picked or listed by wire name ({@code fromFactoryName}, {@code parseSignatureList},
+   * {@code configureSignatures}, a manager's {@code setSignatureFactoriesNameList}).
+   */
   SSH_SIGNATURE,
   /**
    * A Bouncy Castle OpenPGP algorithm choice: a PublicKeyAlgorithmTags id passed to a signer or key
