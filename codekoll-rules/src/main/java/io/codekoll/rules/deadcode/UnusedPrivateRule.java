@@ -53,7 +53,9 @@ public final class UnusedPrivateRule extends AbstractRule {
     return "A private member can only be used inside its own file, so one that is never "
         + "referenced, or a field that is only written, is dead. Exempt: members used by "
         + "method references or lambdas, annotated members or classes (other than java.lang "
-        + "annotations), @SuppressWarnings(\"unused\") on the member or an enclosing type, native methods, non-transient fields of Serializable types, serialization members, names that appear as string literals, methods "
+        + "annotations), @SuppressWarnings(\"unused\") on the member or an enclosing "
+        + "type, native methods, non-transient fields of Serializable types, serialization "
+        + "members, names that appear as string literals, methods "
         + "sharing a name with an annotated method, and record components.";
   }
 
