@@ -73,8 +73,9 @@ enum RequestType {
    */
   OPENPGP,
   /**
-   * An SSH key exchange list by wire name, as JSch's "kex" setting and SSHD's
-   * {@code BuiltinDHFactories.parseDHFactoriesList} take it.
+   * An SSH key exchange list by wire name, as JSch's "kex" setting, SSHD's
+   * {@code BuiltinDHFactories.parseDHFactoriesList} and {@code SshConfigFileReader.configureKeyExchanges}
+   * take it.
    */
   SSH_KEX_LIST,
   /** A JSch user key type id, for example {@code KeyPair.RSA}. */

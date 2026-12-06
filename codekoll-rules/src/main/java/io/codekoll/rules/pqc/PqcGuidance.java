@@ -238,23 +238,36 @@ final class PqcGuidance {
    * SSHD 2.20.1 runs both post-quantum hybrids through Bouncy Castle on every Java version; ML-KEM
    * needs 1.84 or later (MLKEMParameters is absent from 1.81 to 1.83, read with javap).
    */
-  private static final String SSHD_RUNTIME = " SSHD runs mlkem768x25519-sha256 and sntrup761x25519-sha512 "
+  private static final String SSHD_NEEDS_BC = " SSHD runs mlkem768x25519-sha256 and sntrup761x25519-sha512 "
       + "through Bouncy Castle, which must be on the classpath (1.84 or later for ML-KEM): without it they "
-      + "are unsupported, and "
-      + "NamedFactory.setUpTransformedFactories(true, ...) drops them, leaving the classical entries.";
+      + "are unsupported, and ";
 
-  /** Advice for an SSHD key exchange list parsed from wire names, without a post-quantum entry. */
-  static String sshdKexList(List<String> names) {
+  /** What drops an unsupported entry: the caller's own setUpTransformedFactories, or the call's flag. */
+  private static String sshdRuntime(boolean configured) {
+    return SSHD_NEEDS_BC + (configured
+        ? "configureKeyExchanges drops them when ignoreUnsupported is true, leaving the classical entries."
+        : "NamedFactory.setUpTransformedFactories(true, ...) drops them, leaving the classical entries.");
+  }
+
+  /**
+   * Advice for an SSHD key exchange list parsed from wire names, without a post-quantum entry.
+   * {@code configured}: the list was given to configureKeyExchanges, which replaces the manager's
+   * list; without the call the manager keeps SSHD's defaults.
+   */
+  static String sshdKexList(List<String> names, boolean configured) {
     String written = String.join(", ", names);
     return written + " SSH key exchange is quantum-vulnerable: recorded sessions can be decrypted later. "
         + "Apache SSHD 2.20.1 offers mlkem768x25519-sha256 (ML-KEM-768 with X25519) and "
         + "sntrup761x25519-sha512: put one first in the list and keep " + written + " as fallback, or "
-        + "keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both." + SSHD_RUNTIME;
+        + (configured
+            ? "remove the configureKeyExchanges call to keep SSHD's defaults, which lead with both."
+            : "keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both.")
+        + sshdRuntime(configured);
   }
 
   /** Advice for an SSHD key exchange list with classical entries ahead of a post-quantum one. */
-  static String sshdKexListOrder(List<String> ahead, String postQuantum) {
-    return sshKexOrder(ahead, postQuantum) + SSHD_RUNTIME;
+  static String sshdKexListOrder(List<String> ahead, String postQuantum, boolean configured) {
+    return sshKexOrder(ahead, postQuantum) + sshdRuntime(configured);
   }
 
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */
