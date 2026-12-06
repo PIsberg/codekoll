@@ -26,7 +26,10 @@ enum RequestType {
   JOSE_KEY_MANAGEMENT,
   /** A library class that agrees on a key, for example Bouncy Castle's {@code X25519Agreement}. */
   AGREEMENT_CLASS,
-  /** A library class that encrypts or transports a key, for example Bouncy Castle's {@code RSAEngine}. */
+  /**
+   * A library class that encrypts or transports a key, for example Bouncy Castle's {@code RSAEngine},
+   * or a cipher engine that signs ({@code RSABlindingEngine}, role SIGNATURE).
+   */
   CIPHER_CLASS,
   /** A library class that encapsulates a secret, for example Bouncy Castle's {@code RSAKEMGenerator}. */
   KEM_CLASS,

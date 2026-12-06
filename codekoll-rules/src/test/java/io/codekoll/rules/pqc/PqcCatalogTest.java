@@ -64,6 +64,41 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.OPENPGP, "AEDH").isEmpty());
   }
 
+  /** The Bouncy Castle classes without a drop-in post-quantum replacement (#150). */
+  @Test
+  void bouncyCastleLeftoversClassify() {
+    assertEquals(Family.PAIRING, libraryClass(RequestType.SIGNER_CLASS, "BLSSigner").family());
+    assertEquals(Family.PAIRING, libraryClass(RequestType.KEM_CLASS, "SAKKEKEMSGenerator").family());
+    assertEquals(Family.EC, libraryClass(RequestType.SIGNER_CLASS, "BIP340Signer").family());
+    assertEquals(Role.SIGNATURE, libraryClass(RequestType.CIPHER_CLASS, "RSABlindingEngine").role());
+    assertEquals(Family.DH, libraryClass(RequestType.CIPHER_CLASS, "CramerShoupCoreEngine").family());
+    assertEquals(Role.KEY_ESTABLISHMENT,
+        libraryClass(RequestType.KEY_PAIR_CLASS, "SM9EncMasterKeyPairGenerator").role());
+  }
+
+  /**
+   * CK-PQC-KEY-EXCHANGE reports a cipher class with role KEY_ESTABLISHMENT and CK-PQC-SIGNATURE one
+   * with role SIGNATURE; a row with any other role would be reported by neither.
+   */
+  @Test
+  void everyCipherClassRowHasAReportedRole() throws Exception {
+    try (var in = PqcCatalog.class.getResourceAsStream("pqc-catalog.tsv")) {
+      String text = new String(java.util.Objects.requireNonNull(in).readAllBytes(),
+          java.nio.charset.StandardCharsets.UTF_8);
+      text.lines().filter(line -> line.startsWith("CIPHER_CLASS\tVULNERABLE\t")).forEach(line -> {
+        String role = line.split("\t")[3];
+        assertTrue(role.equals("KEY_ESTABLISHMENT") || role.equals("SIGNATURE"), line);
+      });
+    }
+  }
+
+  /** A library class row: its section and classification, looked up by exact simple name. */
+  private static Vulnerable libraryClass(RequestType section, String name) {
+    var entry = PqcCatalog.classifyClass(name).orElseThrow(() -> new AssertionError(name + " is unclassified"));
+    assertEquals(section, entry.type(), name);
+    return assertInstanceOf(Vulnerable.class, entry.classification(), name);
+  }
+
   /** JSch wire names and key type ids (#150). */
   @Test
   void jschNamesClassify() {

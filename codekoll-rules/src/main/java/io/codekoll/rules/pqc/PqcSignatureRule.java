@@ -28,7 +28,7 @@ public final class PqcSignatureRule extends AbstractRule {
 
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.SIGNATURE,
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
-      RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS,
+      RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS, RequestType.CIPHER_CLASS,
       RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE, RequestType.SSH_SIGNATURE,
       RequestType.OPENPGP, RequestType.JSCH_KEY_TYPE);
 
@@ -49,7 +49,7 @@ public final class PqcSignatureRule extends AbstractRule {
 
   @Override
   public String description() {
-    return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature "
+    return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA, pairing-based; TLS signature "
         + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
         + "parameters; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys; JSch user key "
         + "types)";
@@ -127,6 +127,10 @@ public final class PqcSignatureRule extends AbstractRule {
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
             .filter(request -> request.type() != RequestType.OPENPGP || request.role() == Role.SIGNATURE)
+            // A cipher engine that blinds for an RSA blind signature (RSABlindingEngine) signs; one
+            // created for a signer's constructor is that signer's, which is reported instead.
+            .filter(request -> request.type() != RequestType.CIPHER_CLASS
+                || request.role() == Role.SIGNATURE && !PqcSites.onlyReachesSigners(getCurrentPath(), ctx))
             .ifPresent(request -> {
               List<String> names = request.vulnerableNames();
               if (request.type() == RequestType.SSH_SIGNATURE) {
@@ -140,7 +144,10 @@ public final class PqcSignatureRule extends AbstractRule {
                   names = listed.stream().flatMap(entry -> entry.vulnerableNames().stream()).toList();
                 }
               }
-              ctx.report(node, PqcGuidance.signature(request.type(), names, builtIn(ctx)));
+              ctx.report(node, request.type() == RequestType.SIGNER_CLASS
+                      && PqcSites.wrapsSigningCipher(getCurrentPath(), ctx)
+                  ? PqcGuidance.blindRsa(names)
+                  : PqcGuidance.signature(request.type(), names, builtIn(ctx)));
             });
       }
     };
