@@ -279,6 +279,16 @@ final class PqcSites {
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
 
+  /** Package of Bouncy Castle's static BLS12_381 scheme classes (#162). */
+  private static final String BLS_PACKAGE = "org.bouncycastle.crypto.bls.";
+
+  /** Simple-name prefix of those classes: BLS12_381BasicScheme, BLS12_381Aggregation, ... */
+  private static final String BLS_SCHEME_PREFIX = "BLS12_381";
+
+  /** The BLS12_381 scheme methods that sign or check a signature; {@code keyGen} makes a key. */
+  private static final List<String> BLS_SIGNATURE_CALLS = List.of("sign", "verify", "aggregateVerify",
+      "fastAggregateVerify", "popProve", "popVerify", "aggregate");
+
   private static final Vulnerable EC_PARAMETERS = new Vulnerable(Family.EC, Role.KEY_MATERIAL, "EC");
   private static final Vulnerable DH_PARAMETERS =
       new Vulnerable(Family.DH, Role.KEY_ESTABLISHMENT, "DiffieHellman");
@@ -535,7 +545,7 @@ final class PqcSites {
 
   private static boolean signsAsCipher(NewClassTree creation) {
     @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
-    return simpleName != null && PqcCatalog.classifyClass(simpleName.toString())
+    return simpleName != null && constructedClass(simpleName.toString())
         .filter(entry -> entry.type() == RequestType.CIPHER_CLASS
             && entry.classification() instanceof Vulnerable vulnerable
             && vulnerable.role() == Role.SIGNATURE)
@@ -553,7 +563,7 @@ final class PqcSites {
         && parent.getLeaf() instanceof NewClassTree creation
         && creation.getArguments().contains(argument); parent = parent.getParentPath()) {
       @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
-      if (simpleName != null && PqcCatalog.classifyClass(simpleName.toString())
+      if (simpleName != null && constructedClass(simpleName.toString())
           .filter(entry -> SIGNER_TYPES.contains(entry.type())).isPresent()) {
         return true;
       }
@@ -569,6 +579,10 @@ final class PqcSites {
   }
 
   private static Optional<Request> matchCall(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    Optional<Request> bls = matchBlsScheme(path, call, ctx);
+    if (bls.isPresent()) {
+      return bls;
+    }
     if (call.getMethodSelect() instanceof MemberSelectTree factory) {
       Optional<Request> library = matchTinkCall(path, call, factory, ctx);
       if (library.isEmpty()) {
@@ -638,6 +652,48 @@ final class PqcSites {
         return Optional.empty();
       }
     }
+  }
+
+  /**
+   * {@code BLS12_381BasicScheme.sign(sk, message)}, {@code BLS12_381Aggregation.aggregate(signatures)}:
+   * Bouncy Castle's static BLS12_381 scheme API (#162), qualified or statically imported. Its classes
+   * have private constructors, so these calls are where BLS keys and signatures are made. {@code keyGen}
+   * is key material; signing, verifying, proving possession and aggregating are signatures. The method
+   * is resolved, so only a method of a {@code BLS12_381*} class in {@code org.bouncycastle.crypto.bls}
+   * counts.
+   */
+  private static Optional<Request> matchBlsScheme(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    ExpressionTree select = call.getMethodSelect();
+    @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
+        : select instanceof IdentifierTree identifier ? identifier.getName() : null;
+    if (method == null) {
+      return Optional.empty();
+    }
+    boolean keyGen = method.contentEquals("keyGen");
+    if (!keyGen && !isOneOf(method, BLS_SIGNATURE_CALLS)) {
+      return Optional.empty();
+    }
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    if (element == null || element.getKind() != ElementKind.METHOD
+        || !(element.getEnclosingElement() instanceof TypeElement owner)
+        || !owner.getQualifiedName().toString().startsWith(BLS_PACKAGE)) {
+      return Optional.empty();
+    }
+    String name = owner.getSimpleName().toString();
+    return name.startsWith(BLS_SCHEME_PREFIX)
+        ? PqcCatalog.classifyClass(name).map(entry -> new Request(call,
+            keyGen ? RequestType.KEY_PAIR_CLASS : RequestType.SIGNER_CLASS,
+            List.of(new Named(name, entry.classification()))))
+        : Optional.empty();
+  }
+
+  /**
+   * The catalog row of a class matched where it is constructed, by simple name. The BLS12_381 scheme
+   * classes are never constructed (their constructors are private), so a project class named like
+   * one is not Bouncy Castle's.
+   */
+  private static Optional<PqcCatalog.ClassEntry> constructedClass(String simpleName) {
+    return simpleName.startsWith(BLS_SCHEME_PREFIX) ? Optional.empty() : PqcCatalog.classifyClass(simpleName);
   }
 
   private static Optional<Request> matchProperty(TreePath path, MethodInvocationTree call,
@@ -767,7 +823,7 @@ final class PqcSites {
               single(new TreePath(path, creation.getArguments().get(0)), ctx));
     }
     String name = simpleName.toString();
-    return PqcCatalog.classifyClass(name).map(entry -> {
+    return constructedClass(name).map(entry -> {
       RequestType type = entry.type();
       if (type == RequestType.SIGNER_CLASS
           && ctx.qualifiedNameOf(ctx.typeOf(path)).startsWith(NIMBUS_PACKAGE)) {
