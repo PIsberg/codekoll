@@ -12,6 +12,7 @@ import io.codekoll.api.Severity;
 import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.NullFacts;
 import io.codekoll.rules.support.RuleContext;
+import java.util.List;
 import java.util.Set;
 import javax.lang.model.type.TypeMirror;
 import org.jspecify.annotations.Nullable;
@@ -27,6 +28,13 @@ public final class ConcurrentModRule extends AbstractRule {
 
   private static final Set<String> MUTATORS =
       Set.of("add", "remove", "clear", "addAll", "removeAll", "retainAll", "put");
+
+  /** java.util.concurrent types whose iterators are weakly consistent or snapshots: never throw CME. */
+  private static final List<String> WEAKLY_CONSISTENT = List.of(
+      "java.util.concurrent.BlockingQueue", "java.util.concurrent.ConcurrentMap",
+      "java.util.concurrent.ConcurrentLinkedQueue", "java.util.concurrent.ConcurrentLinkedDeque",
+      "java.util.concurrent.ConcurrentSkipListSet", "java.util.concurrent.CopyOnWriteArrayList",
+      "java.util.concurrent.CopyOnWriteArraySet");
 
   @Override
   public RuleId id() {
@@ -82,6 +90,11 @@ public final class ConcurrentModRule extends AbstractRule {
 
       private boolean isCollection(com.sun.source.tree.ExpressionTree expr, RuleContext ctx) {
         TypeMirror type = ctx.typeOf(new TreePath(getCurrentPath(), expr));
+        for (String weak : WEAKLY_CONSISTENT) {
+          if (ctx.isSubtypeOf(type, weak)) {
+            return false;
+          }
+        }
         return ctx.isSubtypeOf(type, "java.util.Collection")
             || ctx.isSubtypeOf(type, "java.util.Map");
       }

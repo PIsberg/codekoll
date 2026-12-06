@@ -1,6 +1,8 @@
 package io.codekoll.rules.performance;
 
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import io.codekoll.api.RuleId;
@@ -60,6 +62,16 @@ public final class NewWrapperRule extends AbstractRule {
   @Override
   protected TreePathScanner<Void, RuleContext> scanner() {
     return new TreePathScanner<>() {
+      /** {@code new String(s).intern()} is a deliberate copy: it tests pool identity without pooling s. */
+      private boolean isInternReceiver(TreePath newClass) {
+        TreePath parent = newClass.getParentPath();
+        while (parent != null && parent.getLeaf() instanceof ParenthesizedTree) {
+          parent = parent.getParentPath();
+        }
+        return parent != null && parent.getLeaf() instanceof MemberSelectTree select
+            && select.getIdentifier().contentEquals("intern");
+      }
+
       @Override
       public Void visitNewClass(NewClassTree node, RuleContext ctx) {
         TypeMirror type = ctx.typeOf(new TreePath(getCurrentPath(), node));
@@ -70,7 +82,8 @@ public final class NewWrapperRule extends AbstractRule {
         } else if ("java.lang.String".equals(name) && node.getArguments().size() == 1) {
           TypeMirror argType = ctx.typeOf(
               new TreePath(getCurrentPath(), node.getArguments().get(0)));
-          if ("java.lang.String".equals(ctx.qualifiedNameOf(argType))) {
+          if ("java.lang.String".equals(ctx.qualifiedNameOf(argType))
+              && !isInternReceiver(getCurrentPath())) {
             ctx.report(node, "new String(String) copies an immutable value — allocation "
                 + "with zero benefit. Use the string directly.");
           }

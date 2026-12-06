@@ -5,6 +5,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
@@ -115,7 +116,13 @@ public final class RefEqualityRule extends AbstractRule {
             || !select.getIdentifier().contentEquals("intern")) {
           return false;
         }
-        return unwrap(select.getExpression()).toString().equals(unwrap(other).toString());
+        ExpressionTree receiver = unwrap(select.getExpression());
+        // new String(s).intern() == s: the copy keeps s itself out of the pool as a side effect.
+        if (receiver instanceof NewClassTree created && created.getArguments().size() == 1
+            && created.getIdentifier().toString().equals("String")) {
+          receiver = unwrap(created.getArguments().get(0));
+        }
+        return receiver.toString().equals(unwrap(other).toString());
       }
 
       /** Strip parentheses and casts so {@code ((String) obj).intern()} still matches {@code obj}. */
