@@ -355,8 +355,7 @@ class PqcSignatureRuleTest {
   /**
    * The other Tink spellings of a classical choice: a key manager's template method, a
    * SignatureKeyTemplates factory, a qualified owner, a factory with arguments, and a builder chain
-   * (one finding, at the factory). A statically imported constant used bare is not matched: the
-   * site is an identifier, and the pack follows only qualified constants (a known false negative).
+   * (one finding, at the factory), and a statically imported constant used bare (#150).
    */
   @Test
   void flagsTinkTemplatesAndFactoriesOnce() {
@@ -385,7 +384,7 @@ class PqcSignatureRuleTest {
             Ed25519PrivateKeyManager.rawEd25519Template(); // :: CK-PQC-SIGNATURE
             RsaSsaPssSignKeyManager.rsa3072PssSha256F4Template(); // :: CK-PQC-SIGNATURE
             SignatureKeyTemplates.createEcdsaKeyTemplate(null, null); // :: CK-PQC-SIGNATURE
-            Object bare = ECDSA_P384;
+            Object bare = ECDSA_P384; // :: CK-PQC-SIGNATURE
           }
         }
         """);

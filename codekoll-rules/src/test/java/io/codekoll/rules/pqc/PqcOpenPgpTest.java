@@ -113,11 +113,11 @@ class PqcOpenPgpTest {
 
   /**
    * A JCA key pair generator already reports the key; wrapping that key for OpenPGP in the same
-   * method is the same key, not a second finding. A statically imported id is not followed (a known
-   * false negative), and an id from a class that is not Bouncy Castle's is no id.
+   * method is the same key, not a second finding. A statically imported id is followed (#150), and
+   * an id from a class that is not Bouncy Castle's is no id.
    */
   @Test
-  void reportsAWrappedJcaKeyOnceAndFollowsOnlyQualifiedBouncyCastleIds() {
+  void reportsAWrappedJcaKeyOnceAndFollowsOnlyBouncyCastleIds() {
     String source = """
         package org.bouncycastle.openpgp.operator.jcajce;
         import static org.bouncycastle.openpgp.operator.jcajce.T2.PublicKeyAlgorithmTags.ECDH;
@@ -131,14 +131,14 @@ class PqcOpenPgpTest {
             new JcaPGPKeyPair(PublicKeyAlgorithmTags.RSA_GENERAL, pair, null);
           }
           void staticImport() throws Exception {
-            new JcaPGPKeyPair(ECDH, null, null);
+            new JcaPGPKeyPair(ECDH, null, null); // kx
           }
         }
         """;
     RuleTestHarness.assertFixture(new PqcKeyMaterialRule(), "org.bouncycastle.openpgp.operator.jcajce.T2",
-        source.replace("// km", "// :: CK-PQC-KEY-MATERIAL"));
+        source.replace("// km", "// :: CK-PQC-KEY-MATERIAL").replace(" // kx", ""));
     RuleTestHarness.assertFixture(new PqcKeyExchangeRule(), "org.bouncycastle.openpgp.operator.jcajce.T2",
-        source.replace(" // km", ""));
+        source.replace(" // km", "").replace("// kx", "// :: CK-PQC-KEY-EXCHANGE"));
     // An id from an interface that is not PublicKeyAlgorithmTags is no algorithm id.
     RuleTestHarness.assertFixture(new PqcKeyExchangeRule(), "org.bouncycastle.openpgp.operator.jcajce.T3", """
         package org.bouncycastle.openpgp.operator.jcajce;

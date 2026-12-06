@@ -15,6 +15,7 @@ import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
+import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
@@ -359,6 +360,9 @@ final class PqcSites {
     if (leaf instanceof MemberSelectTree select) {
       return matchConstant(path, select, ctx);
     }
+    if (leaf instanceof IdentifierTree identifier) {
+      return matchBareConstant(path, identifier, ctx);
+    }
     if (leaf instanceof TypeCastTree cast) {
       return matchKeyType(path, cast, cast.getType(), ctx);
     }
@@ -372,7 +376,7 @@ final class PqcSites {
 
   /** Whether the method enclosing {@code path} contains a factory call satisfying {@code test}. */
   static boolean enclosingMethodContains(TreePath path, RuleContext ctx, Predicate<Request> test) {
-    return anyInEnclosingMethod(path, site -> !(site.getLeaf() instanceof MemberSelectTree)
+    return anyInEnclosingMethod(path, site -> !isConstantSite(site.getLeaf())
         && match(site, ctx).filter(test).isPresent());
   }
 
@@ -383,7 +387,7 @@ final class PqcSites {
    * JCA exchange's hybrid partner.
    */
   static boolean enclosingMethodSelects(TreePath path, RuleContext ctx, Predicate<Request> test) {
-    return anyInEnclosingMethod(path, site -> site.getLeaf() instanceof MemberSelectTree
+    return anyInEnclosingMethod(path, site -> isConstantSite(site.getLeaf())
         && match(site, ctx).filter(test).isPresent());
   }
 
@@ -395,8 +399,15 @@ final class PqcSites {
   static boolean enclosingMethodUsesSshdDefaults(TreePath path) {
     return anyInEnclosingMethod(path, site -> site.getLeaf() instanceof MemberSelectTree select
         ? isOneOf(select.getIdentifier(), SSHD_DEFAULTS)
-        : site.getLeaf() instanceof MethodInvocationTree call
-            && isOneOfNullable(methodName(call), SSHD_DEFAULTS));
+        : site.getLeaf() instanceof IdentifierTree identifier
+            ? isOneOf(identifier.getName(), SSHD_DEFAULTS)
+            : site.getLeaf() instanceof MethodInvocationTree call
+                && isOneOfNullable(methodName(call), SSHD_DEFAULTS));
+  }
+
+  /** A field access, qualified or bare: where constants are written. */
+  private static boolean isConstantSite(Tree leaf) {
+    return leaf instanceof MemberSelectTree || leaf instanceof IdentifierTree;
   }
 
   /** Visits the calls, creations and field accesses of the enclosing method until one passes. */
@@ -426,6 +437,12 @@ final class PqcSites {
       public Void visitMemberSelect(MemberSelectTree node, Void unused) {
         check();
         return super.visitMemberSelect(node, unused);
+      }
+
+      @Override
+      public Void visitIdentifier(IdentifierTree node, Void unused) {
+        check();
+        return super.visitIdentifier(node, unused);
       }
 
       private void check() {
@@ -805,11 +822,17 @@ final class PqcSites {
   /** {@code PredefinedSignatureParameters.ECDSA_P256}, {@code HpkeParameters.KemId.X_WING}. */
   private static Optional<Request> matchTinkConstant(TreePath path, MemberSelectTree select,
       Name owner, RuleContext ctx) {
+    return tinkConstant(path, select, owner, select.getIdentifier(), ctx);
+  }
+
+  /** The Tink constant {@code constant} of {@code owner}, written at {@code site}. */
+  private static Optional<Request> tinkConstant(TreePath path, Tree site, Name owner, Name name,
+      RuleContext ctx) {
     if (!isOneOf(owner, TINK_CONSTANT_OWNERS)) {
       return Optional.empty();
     }
-    String constant = select.getIdentifier().toString();
-    Optional<Request> request = tinkRequest(select, constant, constant);
+    String constant = name.toString();
+    Optional<Request> request = tinkRequest(site, constant, constant);
     return request.isPresent() && ctx.trees().getElement(path) instanceof VariableElement field
             && field.getEnclosingElement() instanceof TypeElement type && inTink(type)
         ? request
@@ -830,17 +853,43 @@ final class PqcSites {
   /** {@code BuiltinDHFactories.curve25519}, {@code BuiltinSignatures.ed25519}. */
   private static Optional<Request> matchSshdConstant(TreePath path, MemberSelectTree select,
       Name owner, RuleContext ctx) {
+    return sshdConstant(path, select, owner, select.getIdentifier(), ctx);
+  }
+
+  /** The SSHD constant {@code name} of {@code owner}, written at {@code site}. */
+  private static Optional<Request> sshdConstant(TreePath path, Tree site, Name owner, Name name,
+      RuleContext ctx) {
     if (!isOneOf(owner, SSHD_CONSTANT_OWNERS) || readsConstant(path)) {
       return Optional.empty();
     }
     RequestType type = owner.contentEquals(SSHD_KEX_OWNER) ? RequestType.SSH_KEX : RequestType.SSH_SIGNATURE;
-    String constant = select.getIdentifier().toString();
+    String constant = name.toString();
     Optional<Classification> classification = PqcCatalog.classify(type, constant);
     return classification.isPresent() && ctx.trees().getElement(path) instanceof VariableElement field
             && field.getEnclosingElement() instanceof TypeElement enumType
             && enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
-        ? Optional.of(new Request(select, type, List.of(new Named(constant, classification.get()))))
+        ? Optional.of(new Request(site, type, List.of(new Named(constant, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * A Tink or SSHD constant written without its owner, because it is statically imported
+   * ({@code ECDSA_P256}, {@code curve25519}). An identifier is resolved first: that is a lookup of
+   * the symbol javac already attached, and most identifiers stop at it (a local, a method, a type).
+   * Only a field whose owner has one of the constant types' simple names goes on to the owner's
+   * package check, so a same-named field of another class is never reported.
+   */
+  private static Optional<Request> matchBareConstant(TreePath path, IdentifierTree identifier,
+      RuleContext ctx) {
+    @Nullable Element element = ctx.trees().getElement(path);
+    if (element == null
+        || element.getKind() != ElementKind.FIELD && element.getKind() != ElementKind.ENUM_CONSTANT
+        || !(element.getEnclosingElement() instanceof TypeElement owner)) {
+      return Optional.empty();
+    }
+    Name ownerName = owner.getSimpleName();
+    Optional<Request> tink = tinkConstant(path, identifier, ownerName, identifier.getName(), ctx);
+    return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, identifier.getName(), ctx);
   }
 
   /**
@@ -933,12 +982,13 @@ final class PqcSites {
       return Optional.empty();
     }
     for (ExpressionTree argument : creation.getArguments()) {
-      if (!(argument instanceof MemberSelectTree select)) {
+      @Nullable TreePath idPath = pgpIdPath(new TreePath(path, argument), ctx);
+      if (idPath == null) {
         continue;
       }
-      String id = select.getIdentifier().toString();
+      String id = fieldName(idPath.getLeaf());
       Optional<Classification> classification = PqcCatalog.classify(RequestType.OPENPGP, id);
-      if (classification.isPresent() && isPgpAlgorithmId(new TreePath(path, argument), ctx)) {
+      if (classification.isPresent() && isPgpAlgorithmId(idPath, ctx)) {
         Classification verdict = classification.get();
         if (signer && verdict instanceof Vulnerable v) {
           // A signer signs: a dual-use id is a signature here, an encryption-only id a mistake that
@@ -952,6 +1002,39 @@ final class PqcSites {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Where an OpenPGP algorithm id argument names its field: the argument itself when it is a field
+   * access, qualified or bare (statically imported, or inherited from PublicKeyAlgorithmTags), or
+   * the initializer of the effectively final local it reads ({@code int algorithm =
+   * PublicKeyAlgorithmTags.ECDH}). Null for anything else, a literal or a method call included.
+   */
+  private static @Nullable TreePath pgpIdPath(TreePath argument, RuleContext ctx) {
+    Tree leaf = argument.getLeaf();
+    if (leaf instanceof MemberSelectTree) {
+      return argument;
+    }
+    if (!(leaf instanceof IdentifierTree)) {
+      return null;
+    }
+    @Nullable Element element = ctx.trees().getElement(argument);
+    if (element instanceof VariableElement local && local.getKind() == ElementKind.LOCAL_VARIABLE) {
+      @Nullable TreePath initializer = effectivelyFinalInitializer(argument, local, ctx);
+      return initializer != null && isConstantSite(initializer.getLeaf())
+              && !(ctx.trees().getElement(initializer) instanceof VariableElement inner
+                  && inner.getKind() == ElementKind.LOCAL_VARIABLE)
+          ? initializer
+          : null;
+    }
+    return element != null && element.getKind() == ElementKind.FIELD ? argument : null;
+  }
+
+  /** The field name a qualified or bare field access is written with. */
+  private static String fieldName(Tree access) {
+    return access instanceof MemberSelectTree select
+        ? select.getIdentifier().toString()
+        : ((IdentifierTree) access).getName().toString();
   }
 
   private static boolean isPgpAlgorithmId(TreePath path, RuleContext ctx) {
@@ -1261,6 +1344,17 @@ final class PqcSites {
         public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
           checkTarget(node.getVariable());
           return super.visitCompoundAssignment(node, unused);
+        }
+
+        /** {@code id++}, {@code --id}: a change of value like any assignment. */
+        @Override
+        public Void visitUnary(UnaryTree node, Void unused) {
+          Tree.Kind kind = node.getKind();
+          if (kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.PREFIX_INCREMENT
+              || kind == Tree.Kind.POSTFIX_DECREMENT || kind == Tree.Kind.PREFIX_DECREMENT) {
+            checkTarget(node.getExpression());
+          }
+          return super.visitUnary(node, unused);
         }
 
         @Override

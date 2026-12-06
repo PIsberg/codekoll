@@ -1,6 +1,7 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
@@ -120,6 +121,13 @@ public final class PqcSignatureRule extends AbstractRule {
       public Void visitMemberSelect(MemberSelectTree node, RuleContext ctx) {
         check(node, ctx);
         return super.visitMemberSelect(node, ctx);
+      }
+
+      /** Tink and SSHD constants used bare, through a static import. */
+      @Override
+      public Void visitIdentifier(IdentifierTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitIdentifier(node, ctx);
       }
 
       private void check(Tree node, RuleContext ctx) {
