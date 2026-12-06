@@ -1,0 +1,137 @@
+package io.codekoll.rules.pqc;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.codekoll.api.Finding;
+import io.codekoll.api.Rule;
+import io.codekoll.engine.testing.RuleTestHarness;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Bouncy Castle OpenPGP 1.87 methods that take a PublicKeyAlgorithmTags id (#150): the key
+ * converters' {@code getPGPPublicKey(algorithm, ...)} and {@code getPGPPublicKey(version, algorithm,
+ * ...)}, which wrap a key as the JcaPGPKeyPair constructor does, and
+ * {@code OpenPGPImplementation.pgpContentSignerBuilder(keyAlgorithm, hashAlgorithm)}, a signer builder
+ * (signatures read with javap). The stand-ins carry Bouncy Castle's package, which the matcher
+ * requires.
+ */
+class PqcOpenPgpConverterTest {
+
+  private static final String SOURCE = """
+      package org.bouncycastle.openpgp.operator.jcajce;
+      import java.security.KeyPair;
+      import java.security.KeyPairGenerator;
+      import java.security.PublicKey;
+      import java.util.Date;
+      class T1 {
+        interface PublicKeyAlgorithmTags {
+          int RSA_GENERAL = 1; int ECDH = 18; int ECDSA = 19; int Ed25519 = 27; int MLDSA65_Ed25519 = 30;
+          int MLKEM768_X25519 = 35;
+        }
+        static class JcaPGPKeyConverter {
+          Object getPGPPublicKey(int algorithm, PublicKey key, Date date) { return null; }
+          Object getPGPPublicKey(int version, int algorithm, PublicKey key, Date date) { return null; }
+        }
+        static class BcPGPKeyConverter {
+          Object getPGPPublicKey(int algorithm, Object parameters, Object key, Date date) { return null; }
+          Object getPGPPublicKey(int version, int algorithm, Object parameters, Object key, Date date) {
+            return null;
+          }
+        }
+        abstract static class OpenPGPImplementation {
+          abstract Object pgpContentSignerBuilder(int keyAlgorithm, int hashAlgorithm);
+          abstract Object pgpContentSignerBuilderProvider(int hashAlgorithm);
+        }
+        void converters(JcaPGPKeyConverter converter, PublicKey key) throws Exception {
+          converter.getPGPPublicKey(PublicKeyAlgorithmTags.ECDH, key, null); // kex
+          converter.getPGPPublicKey(4, PublicKeyAlgorithmTags.Ed25519, key, null); // sig
+          converter.getPGPPublicKey(PublicKeyAlgorithmTags.MLKEM768_X25519, key, null);
+          converter.getPGPPublicKey(6, 35, key, null);
+        }
+        void bcConverter(BcPGPKeyConverter converter, Object key) throws Exception {
+          converter.getPGPPublicKey(PublicKeyAlgorithmTags.ECDH, null, key, null); // kex
+          converter.getPGPPublicKey(6, PublicKeyAlgorithmTags.ECDSA, null, key, null); // sig
+        }
+        void dualUse(JcaPGPKeyConverter converter, PublicKey key) throws Exception {
+          converter.getPGPPublicKey(PublicKeyAlgorithmTags.RSA_GENERAL, key, null); // km
+        }
+        void wrapsAJcaKey(JcaPGPKeyConverter converter) throws Exception {
+          KeyPair pair = KeyPairGenerator.getInstance("RSA").generateKeyPair(); // km
+          converter.getPGPPublicKey(PublicKeyAlgorithmTags.RSA_GENERAL, pair.getPublic(), null);
+        }
+        void signers(OpenPGPImplementation implementation) {
+          implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.ECDSA, 8); // sig
+          implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, 8); // sig
+          implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.ECDH, 8);
+          implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.MLDSA65_Ed25519, 8);
+          implementation.pgpContentSignerBuilderProvider(8);
+        }
+      }
+      """;
+
+  @Test
+  void followsAlgorithmIdsIntoConvertersAndSignerBuilders() {
+    assertTagged("org.bouncycastle.openpgp.operator.jcajce.T1", SOURCE);
+  }
+
+  @Test
+  void givesTheOpenPgpAdvice() {
+    for (Rule rule : List.of(new PqcKeyExchangeRule(), new PqcSignatureRule(), new PqcKeyMaterialRule())) {
+      for (Finding finding : RuleTestHarness.run(rule, "org.bouncycastle.openpgp.operator.jcajce.T1", SOURCE)
+          .findings()) {
+        assertTrue(finding.message().contains("version 6") || finding.message().startsWith("RSA "),
+            finding.message());
+      }
+    }
+  }
+
+  /** The same names outside Bouncy Castle are somebody else's. */
+  @Test
+  void ignoresTheSameNamesOutsideBouncyCastle() {
+    String source = SOURCE.replace("package org.bouncycastle.openpgp.operator.jcajce;", "package com.example.pgp;")
+        .replaceAll(" // (kex|sig|km)", "")
+        .replace("generateKeyPair();", "generateKeyPair(); // km");
+    assertTagged("com.example.pgp.T1", source);
+  }
+
+  /**
+   * The ids stay Bouncy Castle's (org.bouncycastle.bcpg, where PublicKeyAlgorithmTags lives), but the
+   * converter and the implementation are not in its openpgp packages: no OpenPGP site.
+   */
+  @Test
+  void requiresTheMethodOwnerInBouncyCastleOpenPgp() {
+    String source = SOURCE
+        .replace("package org.bouncycastle.openpgp.operator.jcajce;", "package org.bouncycastle.bcpg;")
+        .replaceAll(" // (kex|sig|km)", "")
+        .replace("generateKeyPair();", "generateKeyPair(); // km");
+    assertTagged("org.bouncycastle.bcpg.T1", source);
+  }
+
+  private static void assertTagged(String className, String source) {
+    assertEquals(tagged(source, "// kex"), lines(new PqcKeyExchangeRule(), className, source), "key exchange");
+    assertEquals(tagged(source, "// sig"), lines(new PqcSignatureRule(), className, source), "signature");
+    assertEquals(tagged(source, "// km"), lines(new PqcKeyMaterialRule(), className, source), "key material");
+  }
+
+  private static Set<Long> lines(Rule rule, String className, String source) {
+    var result = RuleTestHarness.run(rule, className, source);
+    assertTrue(result.skippedFiles().isEmpty(), result.skippedFiles()::toString);
+    return result.findings().stream().map(Finding::line).collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static Set<Long> tagged(String source, String tag) {
+    Set<Long> lines = new TreeSet<>();
+    String[] text = source.split("\n", -1);
+    for (int i = 0; i < text.length; i++) {
+      if (text[i].endsWith(tag)) {
+        lines.add(i + 1L);
+      }
+    }
+    return lines;
+  }
+}

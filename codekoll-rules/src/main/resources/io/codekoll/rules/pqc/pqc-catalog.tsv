@@ -487,11 +487,15 @@ SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519
 # signature; an encryption id there is skipped. The whole-key generators of OpenPGPKeyGenerator make
 # an encryption subkey, read from their bytecode (classicKey, ed25519x25519Key, ed448x448Key: X25519
 # or X448; singletonRSAKey, compositeRSAKey: RSA), so they go to key establishment, the urgent use;
-# signOnlyKey makes an Ed25519 key. AEDH (23) and AEDSA (24) are reserved ids with no algorithm and
-# stay unclassified. Not covered yet (#150): ids compared or read at run time (deliberately: that
-# chooses nothing), ids as integer literals (a constructor's first integer may be the key version),
-# the JcaPGPKeyConverter/BcPGPKeyConverter.getPGPPublicKey(int, ...) and
-# OpenPGPImplementation.pgpContentSignerBuilder(int, int) ids, the default generatePrimaryKey(),
+# signOnlyKey makes an Ed25519 key. The ids are also followed into the key converters'
+# getPGPPublicKey(algorithm, ...) and getPGPPublicKey(version, algorithm, ...), which wrap a key like
+# JcaPGPKeyPair, and OpenPGPImplementation.pgpContentSignerBuilder(keyAlgorithm, hash), a signer
+# builder (read with javap from bcpg-jdk18on 1.87). AEDH (23) and AEDSA (24) are reserved ids with
+# no algorithm and stay unclassified. Not covered yet (#150): ids compared or read at run time
+# (deliberately: that chooses nothing), ids as integer literals (a constructor's first integer may be
+# the key version), new PublicKeyPacket/PublicSubkeyPacket(...), PGPContentVerifierBuilderProvider
+# .get(keyAlgorithm, hash), a bare getPGPPublicKey(...) in a converter subclass, the default
+# generatePrimaryKey(),
 # generateEncryptionSubkey(), generateSigningSubkey(), addSigningSubkey() and addEncryptionSubkey()
 # callbacks, and PGPainless.
 OPENPGP	VULNERABLE	RSA	KEY_MATERIAL	RSA_GENERAL,generateRsaKeyPair

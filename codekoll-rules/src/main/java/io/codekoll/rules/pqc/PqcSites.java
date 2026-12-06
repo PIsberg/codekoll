@@ -604,6 +604,9 @@ final class PqcSites {
         library = matchOpenPgpCall(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
+        library = matchOpenPgpIdCall(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
         library = matchKexSetting(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
@@ -1084,7 +1087,36 @@ final class PqcSites {
         || !type.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)) {
       return Optional.empty();
     }
-    for (ExpressionTree argument : creation.getArguments()) {
+    return openPgpId(path, creation, creation.getArguments(), signer, ctx);
+  }
+
+  /**
+   * {@code converter.getPGPPublicKey(PublicKeyAlgorithmTags.ECDH, key, date)} (or with the key version
+   * first), which wraps a key as the JcaPGPKeyPair constructor does, and
+   * {@code implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.ECDSA, hash)}, a signer
+   * builder: Bouncy Castle OpenPGP methods that take an algorithm id, matched like the constructors.
+   */
+  private static Optional<Request> matchOpenPgpIdCall(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    Name method = select.getIdentifier();
+    boolean signer = method.contentEquals("pgpContentSignerBuilder");
+    if (!signer && !method.contentEquals("getPGPPublicKey") || call.getArguments().isEmpty()) {
+      return Optional.empty();
+    }
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    return element != null && element.getEnclosingElement() instanceof TypeElement owner
+            && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
+        ? openPgpId(path, call, call.getArguments(), signer, ctx)
+        : Optional.empty();
+  }
+
+  /**
+   * The first PublicKeyAlgorithmTags id among {@code arguments}, classified for the site: any
+   * argument, since a version may come first. A signer signs, so a dual-use id there is a signature.
+   */
+  private static Optional<Request> openPgpId(TreePath path, Tree site, List<? extends ExpressionTree> arguments,
+      boolean signer, RuleContext ctx) {
+    for (ExpressionTree argument : arguments) {
       @Nullable TreePath idPath = pgpIdPath(new TreePath(path, argument), ctx);
       if (idPath == null) {
         continue;
@@ -1101,7 +1133,7 @@ final class PqcSites {
           }
           verdict = new Vulnerable(v.family(), Role.SIGNATURE, v.canonicalName());
         }
-        return Optional.of(new Request(creation, RequestType.OPENPGP, List.of(new Named(id, verdict))));
+        return Optional.of(new Request(site, RequestType.OPENPGP, List.of(new Named(id, verdict))));
       }
     }
     return Optional.empty();
