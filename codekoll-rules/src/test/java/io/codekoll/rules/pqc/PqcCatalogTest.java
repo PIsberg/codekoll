@@ -29,6 +29,61 @@ class PqcCatalogTest {
         vulnerable(RequestType.SIGNATURE, "sha256withecdsa").canonicalName());
   }
 
+  /**
+   * Third-party provider signature spellings, read with javap from Conscrypt 2.5.2's OpenSSLProvider and
+   * Bouncy Castle 1.87, which builds digest + WITH/with/With/"/" + algorithm at run time (#150).
+   */
+  @Test
+  void providerSignatureSpellingsClassifyByTheirSignaturePart() {
+    Map<String, Family> expected = new LinkedHashMap<>();
+    expected.put("SHA256withRSA/PSS", Family.RSASSA_PSS);
+    expected.put("SHA256withRSAandMGF1", Family.RSASSA_PSS);
+    expected.put("SHA3-256WITHRSAANDMGF1", Family.RSASSA_PSS);
+    expected.put("NONEWITHRSASSA-PSS", Family.RSASSA_PSS);
+    expected.put("SHA256withRSAEncryption", Family.RSA);
+    expected.put("RIPEMD160WithRSA/ISO9796-2", Family.RSA);
+    expected.put("RIPEMD160WITHRSA", Family.RSA);
+    expected.put("SHA256/RSA", Family.RSA);
+    expected.put("ECDSAwithSHA1", Family.EC);
+    expected.put("SHA256WITHDETECDSA", Family.EC);
+    expected.put("SHA256WITHCVC-ECDSA", Family.EC);
+    expected.put("RIPEMD160withECDSA", Family.EC);
+    expected.put("SHA256/ECDSA", Family.EC);
+    expected.put("1.3.14.3.2.26with1.2.840.10040.4.1", Family.DSA);
+    expected.put("SHA3-256WITHDDSA", Family.DSA);
+    expected.put("SHA256WITHECDDSA", Family.EC);
+    expected.put("SHA256WITHECNR", Family.EC);
+    expected.put("SHA256WITHDETDSA", Family.DSA);
+    expected.put("SHA256WITHRSAANDSHAKE128", Family.RSASSA_PSS);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.10", Family.RSASSA_PSS);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.1", Family.RSA);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.10045.2.1", Family.EC);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.11", Family.RSA);
+    expected.put("1.3.14.3.2.26with1.2.840.10040.4.3", Family.DSA);
+    expected.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.SIGNATURE, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+      assertEquals(name, entry.canonicalName(), name);
+    });
+    // ECDSAWITHMLDSA65: the second part is read first, so the post-quantum part decides.
+    for (String postQuantum : List.of("SHA512WITHMLDSA65", "SHA256WITHXMSS", "HASHWITHSLHDSA", "ECDSAWITHMLDSA65")) {
+      assertInstanceOf(PostQuantum.class, classify(RequestType.SIGNATURE, postQuantum), postQuantum);
+    }
+    // A classical part beside a post-quantum name that no part starts with is a composite or a
+    // misspelling, not a classical signature: unclassified, never reported.
+    for (String unknown : List.of("SHA256WITHFOO", "RSAWITH", "ECDSA/", "WITHRSA", "SHA256/FOO",
+        "SHA256WITHRSAANDMLDSA", "SHA256withRSA+Dilithium2", "SHA256WITHECDSA-MLDSA65")) {
+      assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, unknown).isEmpty(), unknown);
+    }
+    // The grammar is the Signature section's: a key agreement spelling is not a signature.
+    assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, "FOOWITHRSA").isEmpty());
+    // And the JDK completeness gate does not see it, so a new JDK name still needs a row.
+    assertTrue(PqcCatalog.classifyListed(RequestType.SIGNATURE, "SHA256withRSA/PSS").isEmpty());
+    assertEquals(PqcCatalog.classify(RequestType.SIGNATURE, "SHA256withECDSA"),
+        PqcCatalog.classifyListed(RequestType.SIGNATURE, "SHA256withECDSA"));
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {

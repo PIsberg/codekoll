@@ -40,7 +40,7 @@ class PqcCatalogCompletenessTest {
     for (Provider provider : Security.getProviders()) {
       for (Provider.Service service : provider.getServices()) {
         RequestType type = PROVIDER_TYPES.get(service.getType());
-        if (type != null && PqcCatalog.classify(type, service.getAlgorithm()).isEmpty()) {
+        if (type != null && PqcCatalog.classifyListed(type, service.getAlgorithm()).isEmpty()) {
           gaps.add(service.getType() + "  " + service.getAlgorithm() + "  (provider " + provider.getName()
               + ")");
         }
@@ -106,8 +106,8 @@ class PqcCatalogCompletenessTest {
     }
     String alias = rest.substring(dot + 1);
     String target = provider.getProperty(key);
-    Optional<Classification> aliasClass = PqcCatalog.classify(type, alias);
-    Optional<Classification> targetClass = PqcCatalog.classify(type, target);
+    Optional<Classification> aliasClass = PqcCatalog.classifyListed(type, alias);
+    Optional<Classification> targetClass = PqcCatalog.classifyListed(type, target);
     boolean symmetricAlias = aliasClass.isEmpty()
         && targetClass.filter(c -> c instanceof Classification.NotAsymmetric).isPresent();
     if (!symmetricAlias && (aliasClass.isEmpty() || !aliasClass.equals(targetClass))) {
@@ -117,7 +117,7 @@ class PqcCatalogCompletenessTest {
   }
 
   private void requireClassified(RequestType type, String name, String what) {
-    if (PqcCatalog.classify(type, name).isEmpty()) {
+    if (PqcCatalog.classifyListed(type, name).isEmpty()) {
       gaps.add(what + "  " + name);
     }
   }

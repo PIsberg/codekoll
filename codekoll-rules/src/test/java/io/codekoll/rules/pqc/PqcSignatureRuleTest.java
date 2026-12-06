@@ -163,6 +163,27 @@ class PqcSignatureRuleTest {
         """);
   }
 
+  /** Provider spellings the JDK does not define, as Conscrypt 2.5.2 and Bouncy Castle 1.87 register them (#150). */
+  @Test
+  void reportsProviderSignatureSpellings() {
+    RuleTestHarness.assertFixture(rule, "PS1", """
+        import java.security.Signature;
+        class PS1 {
+          static class JcaContentSignerBuilder {
+            JcaContentSignerBuilder(String algorithm) {}
+          }
+          void m() throws Exception {
+            Signature.getInstance("SHA256withRSA/PSS", "Conscrypt"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("SHA256WITHDETECDSA", "BC"); // :: CK-PQC-SIGNATURE
+            new JcaContentSignerBuilder("SHA256WITHRSAANDMGF1"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("SHA512WITHMLDSA65", "BC");
+            Signature.getInstance("SHA256WITHRSAANDMLDSA", "BC");
+            Signature.getInstance("SHA256WITHFOO", "BC");
+          }
+        }
+        """);
+  }
+
   @Test
   void followsEffectivelyFinalLocalNames() {
     RuleTestHarness.assertFixture(rule, "P6", """

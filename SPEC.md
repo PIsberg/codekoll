@@ -545,6 +545,19 @@ and `Ed25519Signer` exist in both libraries and report with the JWS advice when 
 elsewhere (a certificate, a keystore, a method parameter typed `PublicKey`) is not a request site and
 is not reported. `HPKEParameterSpec` (JDK 26 only) is not covered yet.
 
+A signature name the JDK does not define, passed to `Signature.getInstance`, `JcaContentSignerBuilder`
+or SSHD's `SecurityUtils.getSignature`, is also read as a provider spelling (#150): digest `WITH`
+algorithm, algorithm `WITH` digest, or digest `/` algorithm, as Conscrypt 2.5.2 (`SHA256withRSA/PSS`,
+`SHA256withRSAandMGF1`, `ECDSAwithSHA1`, digest-OID `with` key-OID aliases) and Bouncy Castle 1.87
+(`SHA256WITHDETECDSA`, `RIPEMD160WithRSA/ISO9796-2`, `SHA256/ECDSA`, built at run time) register
+them. Its signature part decides: RSA (RSASSA-PSS with PSS or an `AND` mask function such as
+`ANDMGF1` or `ANDSHAKE128`), ECDSA and its deterministic and CVC variants, ECNR, DSA, or a
+post-quantum prefix. A name whose parts are neither, or that names a post-quantum algorithm no part
+starts with (`SHA256WITHRSAANDMLDSA`), stays unclassified. The JDK completeness test checks without
+this grammar, so a new JDK signature name still needs a catalog row. Not yet: Bouncy Castle's bare
+signature names (`ECDSA`, `RSA`, `RAWRSA`, `RSAPSS`, `DETECDSA`, `DDSA`), DSTU 4145, and its
+hyphenated GOST aliases.
+
 ### 6.12 Pack `dead-code`
 
 Code that can never run or whose result is never used. Detection is literal and single-class: a

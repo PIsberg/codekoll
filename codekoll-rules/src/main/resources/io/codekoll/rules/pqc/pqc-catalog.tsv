@@ -3,6 +3,10 @@
 # SunJSSE, SunJCE, SunMSCAPI) plus its TLS parameters and XML DSig SignatureMethod constants.
 # PqcCatalogCompletenessTest fails when the running JDK exposes a name this file and the
 # NOT_ASYMMETRIC prefixes in PqcCatalog do not classify: add the name here, do not widen a prefix.
+# Third-party Signature spellings the JDK does not define (Conscrypt's SHA256withRSA/PSS, Bouncy
+# Castle's run-time digest + WITH + algorithm names) are read by PqcCatalog's signature grammar, not
+# listed here. The completeness test checks JDK names without that grammar, so a new JDK signature
+# name still needs a row here.
 # Columns (tab-separated): request type, classification, family, role, names (canonical first,
 # then aliases and OIDs, comma-separated). Role is - for POST_QUANTUM.
 SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519,1.3.101.112,OID.1.3.101.112

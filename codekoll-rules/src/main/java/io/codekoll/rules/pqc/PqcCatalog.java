@@ -27,7 +27,9 @@ import java.util.Set;
  * the JOSE, library-class, Google Tink, Apache SSHD, Bouncy Castle OpenPGP and JSch sections are
  * written by hand from the libraries' jars.
  * Symmetric and post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
- * families need no entry. A name that is neither is unclassified, which
+ * families need no entry. Classical families only a third-party provider registers are recognised by
+ * token ({@code ECIES}, {@code SM2}), and third-party signature spellings ({@code SHA256withRSA/PSS})
+ * by their signature part. A name that is none of these is unclassified, which
  * {@code PqcCatalogCompletenessTest} turns into a build failure for every name the running JDK
  * exposes.
  */
@@ -79,6 +81,30 @@ final class PqcCatalog {
       Map.entry("GOST3410", Family.DSA),
       Map.entry("ELGAMAL", Family.DH));
 
+  /**
+   * The signature part of a third-party provider's signature spelling, matched by prefix. Conscrypt
+   * 2.5.2 registers {@code SHA256withRSA/PSS}, {@code SHA256withRSAandMGF1} and
+   * {@code ECDSAwithSHA1}; Bouncy Castle 1.87 builds digest + {@code WITH}, {@code with},
+   * {@code With} or {@code /} + algorithm at run time ({@code SHA256WITHDETECDSA},
+   * {@code RIPEMD160WithRSA/ISO9796-2}, {@code SHA256/ECDSA}), too many to list (both read with
+   * javap). RSA parts are handled before this list: PSS, or {@code RSAAND} + a mask function
+   * ({@code SHA256WITHRSAANDMGF1}, {@code SHA256WITHRSAANDSHAKE128}), makes them RSASSA-PSS.
+   */
+  private static final List<Map.Entry<String, Family>> SIGNATURE_PARTS = List.of(
+      Map.entry("DETECDSA", Family.EC),
+      Map.entry("ECDDSA", Family.EC),
+      Map.entry("CVC-ECDSA", Family.EC),
+      Map.entry("ECDSA", Family.EC),
+      Map.entry("ECNR", Family.EC),
+      Map.entry("DETDSA", Family.DSA),
+      Map.entry("DDSA", Family.DSA),
+      Map.entry("DSA", Family.DSA),
+      // Conscrypt's digest-OID "with" key-OID aliases: RSASSA-PSS, then PKCS #1, EC public key, DSA.
+      Map.entry("1.2.840.113549.1.1.10", Family.RSASSA_PSS),
+      Map.entry("1.2.840.113549.1.1.", Family.RSA),
+      Map.entry("1.2.840.10045.", Family.EC),
+      Map.entry("1.2.840.10040.4.", Family.DSA));
+
   private static final Map<String, Family> SUITE_KEY_EXCHANGE = Map.of("RSA", Family.RSA,
       "DH", Family.DH, "DHE", Family.DH, "ECDH", Family.EC, "ECDHE", Family.EC);
 
@@ -102,6 +128,19 @@ final class PqcCatalog {
 
   /** The verdict for {@code name} requested through {@code type}, or empty when unclassified. */
   static Optional<Classification> classify(RequestType type, String name) {
+    return classify(type, name, true);
+  }
+
+  /**
+   * {@link #classify} without the provider signature spelling grammar: what the catalog's rows,
+   * prefixes and tokens alone say. {@code PqcCatalogCompletenessTest} checks the JDK's names with it,
+   * so a new JDK signature name still needs a row rather than passing through the grammar.
+   */
+  static Optional<Classification> classifyListed(RequestType type, String name) {
+    return classify(type, name, false);
+  }
+
+  private static Optional<Classification> classify(RequestType type, String name, boolean spellings) {
     if (type == RequestType.TLS_CIPHER_SUITE) {
       return Optional.of(classifySuite(name));
     }
@@ -119,6 +158,12 @@ final class PqcCatalog {
       for (Map.Entry<String, Family> token : PROVIDER_TOKENS) {
         if (key.contains(token.getKey())) {
           return Optional.of(providerEntry(type, token.getValue(), name.trim()));
+        }
+      }
+      if (spellings && type == RequestType.SIGNATURE) {
+        Optional<Classification> spelling = classifySignatureSpelling(key, name.trim());
+        if (spelling.isPresent()) {
+          return spelling;
         }
       }
       for (String prefix : NOT_ASYMMETRIC_PREFIXES) {
@@ -149,6 +194,44 @@ final class PqcCatalog {
   /** Splits a comma-separated property value such as {@code jdk.tls.namedGroups}. */
   static List<String> splitList(String value) {
     return Arrays.stream(value.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+  }
+
+  /**
+   * A provider signature spelling: digest {@code WITH} algorithm, algorithm {@code WITH} digest, or
+   * digest {@code /} algorithm. Either side may be the signature part; a name where neither is a
+   * known one stays unclassified.
+   */
+  private static Optional<Classification> classifySignatureSpelling(String key, String name) {
+    int with = key.indexOf("WITH");
+    int split = with > 0 ? with : key.indexOf('/');
+    int rest = with > 0 ? with + "WITH".length() : split + 1;
+    if (split <= 0 || rest >= key.length()) {
+      return Optional.empty();
+    }
+    Optional<Classification> second = signaturePart(key.substring(rest), name);
+    Optional<Classification> found = second.isPresent() ? second : signaturePart(key.substring(0, split), name);
+    // A post-quantum name that no part starts with (SHA256WITHRSAANDMLDSA) is a composite or a
+    // misspelling, never a plain classical signature: leave it unclassified.
+    boolean namesPostQuantum = POST_QUANTUM_PREFIXES.keySet().stream().anyMatch(key::contains);
+    return namesPostQuantum && found.filter(PostQuantum.class::isInstance).isEmpty() ? Optional.empty() : found;
+  }
+
+  private static Optional<Classification> signaturePart(String part, String name) {
+    for (Map.Entry<String, Family> prefix : POST_QUANTUM_PREFIXES.entrySet()) {
+      if (part.startsWith(prefix.getKey())) {
+        return Optional.of(new PostQuantum(prefix.getValue()));
+      }
+    }
+    if (part.startsWith("RSA")) {
+      Family family = part.contains("PSS") || part.startsWith("RSAAND") ? Family.RSASSA_PSS : Family.RSA;
+      return Optional.of(providerEntry(RequestType.SIGNATURE, family, name));
+    }
+    for (Map.Entry<String, Family> signature : SIGNATURE_PARTS) {
+      if (part.startsWith(signature.getKey())) {
+        return Optional.of(providerEntry(RequestType.SIGNATURE, signature.getValue(), name));
+      }
+    }
+    return Optional.empty();
   }
 
   /** Role follows the request type, as it does for the JDK's own names. */
