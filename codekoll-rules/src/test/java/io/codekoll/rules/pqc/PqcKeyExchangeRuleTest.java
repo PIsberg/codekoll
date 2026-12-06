@@ -241,7 +241,8 @@ class PqcKeyExchangeRuleTest {
    */
   @Test
   void flagsLibraryEncryptionAndAgreementClasses() {
-    RuleTestHarness.assertFixture(rule, "P6", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P6", """
+        package org.bouncycastle.crypto;
         class P6 {
           static class RSAEngine {}
           static class ElGamalEngine {}
@@ -392,7 +393,8 @@ class PqcKeyExchangeRuleTest {
    */
   @Test
   void doesNotReportTheRsaPrimitiveHandedToASigner() {
-    RuleTestHarness.assertFixture(rule, "N9", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.N9", """
+        package org.bouncycastle.crypto;
         class N9 {
           static class RSAEngine {}
           static class RSABlindedEngine {}
@@ -427,7 +429,8 @@ class PqcKeyExchangeRuleTest {
    */
   @Test
   void doesNotReportAnRsaPrimitiveHandedToASignerThroughALocal() {
-    RuleTestHarness.assertFixture(rule, "N10", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.N10", """
+        package org.bouncycastle.crypto;
         class N10 {
           static class RSAEngine {
             void init(boolean forEncryption, Object key) {}
@@ -501,7 +504,8 @@ class PqcKeyExchangeRuleTest {
    */
   @Test
   void reportsAnRsaPrimitiveInALocalWithAnyUseBesidesASigner() {
-    RuleTestHarness.assertFixture(rule, "P10", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P10", """
+        package org.bouncycastle.crypto;
         class P10 {
           static class RSAEngine {
             void init(boolean forEncryption, Object key) {}
@@ -987,7 +991,8 @@ class PqcKeyExchangeRuleTest {
   /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
   @Test
   void treatsLibraryKemClassesAsKems() {
-    RuleTestHarness.assertFixture(rule, "P9", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P9", """
+        package org.bouncycastle.crypto;
         class P9 {
           static class RSAKEMGenerator {}
           static class ECIESKEMGenerator {}
@@ -1005,7 +1010,8 @@ class PqcKeyExchangeRuleTest {
           }
         }
         """);
-    List<String> messages = RuleTestHarness.run(rule, "M4", """
+    List<String> messages = RuleTestHarness.run(rule, "org.bouncycastle.crypto.M4", """
+        package org.bouncycastle.crypto;
         class M4 {
           static class RSAKEMGenerator {}
           Object m() {

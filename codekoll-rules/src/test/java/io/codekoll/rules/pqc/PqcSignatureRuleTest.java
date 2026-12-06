@@ -132,7 +132,8 @@ class PqcSignatureRuleTest {
   /** Bouncy Castle and Nimbus signers name the algorithm in the class (bcprov 1.87, Nimbus 10.11). */
   @Test
   void flagsLibrarySignerClassesAndBuilderNames() {
-    RuleTestHarness.assertFixture(rule, "P5", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P5", """
+        package org.bouncycastle.crypto;
         class P5 {
           static class RSADigestSigner {}
           static class PSSSigner {}
@@ -166,7 +167,8 @@ class PqcSignatureRuleTest {
   /** Provider spellings the JDK does not define, as Conscrypt 2.5.2 and Bouncy Castle 1.87 register them (#150). */
   @Test
   void reportsProviderSignatureSpellings() {
-    RuleTestHarness.assertFixture(rule, "PS1", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.operator.jcajce.PS1", """
+        package org.bouncycastle.operator.jcajce;
         import java.security.Signature;
         class PS1 {
           static class JcaContentSignerBuilder {
@@ -235,7 +237,8 @@ class PqcSignatureRuleTest {
    */
   @Test
   void flagsSignerBuilderNamesWhateverTheConstructorArity() {
-    RuleTestHarness.assertFixture(rule, "P7", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.operator.jcajce.P7", """
+        package org.bouncycastle.operator.jcajce;
         class P7 {
           static class JcaContentSignerBuilder {
             JcaContentSignerBuilder(String algorithm) {}
@@ -253,7 +256,8 @@ class PqcSignatureRuleTest {
   /** The verify side of the Bouncy Castle PKIX builders, and the signers that wrap an RSA engine. */
   @Test
   void flagsVerifierBuildersAndEngineWrappingSigners() {
-    RuleTestHarness.assertFixture(rule, "P8", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P8", """
+        package org.bouncycastle.crypto;
         class P8 {
           static class BcRSAContentVerifierProviderBuilder {}
           static class BcECContentVerifierProviderBuilder {}
@@ -270,6 +274,54 @@ class PqcSignatureRuleTest {
             new X931Signer(); // :: CK-PQC-SIGNATURE
             new GenericSigner(); // :: CK-PQC-SIGNATURE
             new BcHssLmsContentVerifierProviderBuilder();
+          }
+        }
+        """);
+  }
+
+  /**
+   * A project class that happens to carry a library class's simple name is not the library class
+   * (#73): once the type resolves, it must be in a Bouncy Castle or Nimbus package. An unresolved
+   * type (the library is not on codekoll's classpath) is still matched by name.
+   */
+  @Test
+  void aProjectClassNamedLikeALibrarySignerIsNotReported() {
+    RuleTestHarness.assertFixture(rule, "com.acme.crypto.Q1", """
+        package com.acme.crypto;
+        class Q1 {
+          static class GenericSigner {}
+          static class ECDSASigner {}
+          Object m() {
+            new ECDSASigner();
+            return new GenericSigner();
+          }
+        }
+        """);
+  }
+
+  /** A project builder named like Bouncy Castle's is not reported either (#73). */
+  @Test
+  void aProjectContentSignerBuilderIsNotReported() {
+    RuleTestHarness.assertFixture(rule, "com.acme.crypto.Q2", """
+        package com.acme.crypto;
+        class Q2 {
+          static class JcaContentSignerBuilder { JcaContentSignerBuilder(String algorithm) {} }
+          Object m() {
+            return new JcaContentSignerBuilder("SHA256withRSA");
+          }
+        }
+        """);
+  }
+
+  /** An anonymous subclass of a library signer is still the library signer (#73). */
+  @Test
+  void anAnonymousSubclassOfALibrarySignerIsReported() {
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.signers.Q3", """
+        package org.bouncycastle.crypto.signers;
+        class Q3 {
+          static class ECDSASigner {}
+          Object m() {
+            return new ECDSASigner() {}; // :: CK-PQC-SIGNATURE
           }
         }
         """);
