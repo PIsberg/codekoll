@@ -119,7 +119,7 @@ Site table:
 | `new java.security.spec.{ECGenParameterSpec, ECParameterSpec, RSAKeyGenParameterSpec, DSAParameterSpec, NamedParameterSpec}(...)`, `new javax.crypto.spec.{DHParameterSpec, DHGenParameterSpec}(...)` | KEY-MATERIAL |
 | field access `java.security.spec.NamedParameterSpec.{X25519, X448, ED25519, ED448}` | KEY-MATERIAL |
 | `javax.net.ssl.SSLParameters.setNamedGroups(String[])` | KEY-EXCHANGE |
-| `SSLParameters.setCipherSuites`, `SSLSocket/SSLServerSocket/SSLEngine.setEnabledCipherSuites(String[])` | KEY-EXCHANGE (only if an element is a TLS 1.2 suite naming classical key exchange) |
+| `SSLParameters.setCipherSuites`, `SSLSocket/SSLServerSocket/SSLEngine.setEnabledCipherSuites(String[])`, `new SSLParameters(String[][, String[]])` (#155) | KEY-EXCHANGE (only if an element is a TLS 1.2 suite naming classical key exchange; the two-argument constructor reports its protocol list instead when that leaves out TLSv1.3, and nothing when it names DTLS) |
 | `SSLParameters.setSignatureSchemes(String[])` | SIGNATURE |
 | `System.setProperty` / `java.security.Security.setProperty` with key `jdk.tls.namedGroups` | KEY-EXCHANGE |
 | same, key `jdk.tls.client.SignatureSchemes` or `jdk.tls.server.SignatureSchemes` | SIGNATURE |
