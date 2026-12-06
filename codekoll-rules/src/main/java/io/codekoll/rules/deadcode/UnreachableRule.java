@@ -47,7 +47,8 @@ public final class UnreachableRule extends AbstractRule {
 
   @Override
   public String fix() {
-    return "Remove the unreachable statement, or correct the condition.";
+    return "Remove the unreachable statement, or correct the condition. If the statement is needed "
+        + "to compile (a return after if (true) throw ...), drop the if (true) wrapper instead.";
   }
 
   @Override

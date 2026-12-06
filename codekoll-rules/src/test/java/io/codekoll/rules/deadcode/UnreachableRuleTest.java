@@ -53,6 +53,19 @@ class UnreachableRuleTest {
   }
 
   @Test
+  void fixTextCoversTheStatementNeededToCompile() { // #107
+    assertTrue(rule.fix().contains("drop the if (true) wrapper"), rule.fix());
+    RuleTestHarness.assertFixture(rule, "P107", """
+        class P107 {
+          Object m() {
+            if (true) throw new IllegalStateException();
+            return null; // :: CK-UNREACHABLE
+          }
+        }
+        """);
+  }
+
+  @Test
   void flagsAfterIfTrueThrow() { // 010 FR-001
     RuleTestHarness.assertFixture(rule, "P3", """
         class P3 {

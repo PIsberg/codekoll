@@ -86,6 +86,15 @@ class UnusedPrivateRuleTest {
   }
 
   @Test
+  void flagsUnusedEmptyPrivateMethod() { // #108: private and unused is dead, even when empty
+    RuleTestHarness.assertFixture(rule, "P108", """
+        class P108 {
+          private void stub() {} // :: CK-UNUSED-PRIVATE
+        }
+        """);
+  }
+
+  @Test
   void flagsNeverReferencedField() { // 010 FR-003
     RuleTestHarness.assertFixture(rule, "P2", """
         class P2 {

@@ -71,7 +71,7 @@ A developer can see dead-code findings in every existing output format alongside
 
 - Generated sources and test sources: findings in generated code are not reported; test sources follow the existing test-source behaviour.
 - Code reachable only through reflection, dependency injection, or serialization hooks must not be reported.
-- Empty or stub methods and `default`-only `switch` branches are not dead code.
+- `default`-only `switch` branches are not dead code. An unused private method is reported even when its body is empty (it is private, so nothing outside the file can call it).
 - A statement after an infinite loop with no exit does not compile (JLS 14.22): codekoll lists the file as skipped and no rule reports it.
 - Non-private members (public, protected, package-private) are not reported in this feature.
 
