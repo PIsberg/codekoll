@@ -90,6 +90,7 @@ final class PqcGuidance {
           + "both through Bouncy Castle, which must be on the classpath: without it SSHD drops them from "
           + "its defaults without a word.";
       case OPENPGP -> openPgp(names, Role.KEY_ESTABLISHMENT);
+      case SSH_KEX_LIST -> jschKex(names, true);
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
           + "today can be decrypted later. Switch to " + mlKem + "; the KEM API stays the same." + kemNote;
       case CIPHER, CIPHER_CLASS -> family == Family.HPKE
@@ -155,6 +156,38 @@ final class PqcGuidance {
     };
   }
 
+  /**
+   * What JSch needs at run time. Read from JSch 2.28.9: from Java 24 it registers its JDK-backed
+   * ML-KEM, below that the Bouncy Castle one, whose classes 1.84 is the first local bcprov-jdk18on to
+   * have (1.81 to 1.83 lack them); Session.checkKex drops an entry it cannot load, logging at INFO.
+   */
+  private static final String JSCH_RUNTIME = " Below Java 24 JSch runs ML-KEM through Bouncy Castle "
+      + "1.84 or later (1.83 lacks the classes it loads), and it drops an entry it cannot run without an "
+      + "error, so check the negotiated algorithm.";
+
+  /**
+   * Advice for a JSch "kex" list without a post-quantum entry. {@code hasMlKem}: the JSch on the
+   * classpath has its ML-KEM key exchange class; without it, dropping the setting keeps a classical
+   * default.
+   */
+  static String jschKex(List<String> names, boolean hasMlKem) {
+    String written = String.join(", ", names);
+    String threat = written + " SSH key exchange is quantum-vulnerable: recorded sessions can be "
+        + "decrypted later. ";
+    return (hasMlKem
+        ? threat + "The JSch on this classpath offers mlkem768x25519-sha256 (ML-KEM-768 with X25519) and "
+            + "leads its default kex list with it: drop the kex setting to keep that default, or put "
+            + "mlkem768x25519-sha256 first and keep " + written + " as fallback."
+        : threat + "The JSch on this classpath predates ML-KEM key exchange: upgrade to a current "
+            + "com.github.mwiede:jsch (2.28.9 has it, first in its default kex list), then remove the "
+            + "kex setting or put mlkem768x25519-sha256 first.") + JSCH_RUNTIME;
+  }
+
+  /** Advice for a JSch "kex" list with classical entries ahead of a post-quantum one. */
+  static String jschKexOrder(List<String> ahead, String postQuantum) {
+    return sshKexOrder(ahead, postQuantum) + JSCH_RUNTIME;
+  }
+
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */
   static String signature(RequestType type, List<String> names, boolean builtIn) {
     String written = String.join(", ", names);
@@ -180,6 +213,9 @@ final class PqcGuidance {
           + "host and user keys it signs with, which will need ML-DSA replacements once SSH defines "
           + "them.";
       case OPENPGP -> openPgp(names, Role.SIGNATURE);
+      case JSCH_KEY_TYPE -> written + " SSH user key signatures" + threat + "JSch 2.28.9 has no post-quantum key "
+          + "type, so nothing can replace " + written + " yet: list the keys it generates, which will need "
+          + "replacing once SSH defines ML-DSA keys.";
       case JOSE_SIGNATURE, JOSE_SIGNER_CLASS -> written + " JWS signatures"
           + threat + "Move to ML-DSA-65 (RFC 9964) once your JWT library "
           + "and every verifier support it, and keep tokens short-lived meanwhile.";

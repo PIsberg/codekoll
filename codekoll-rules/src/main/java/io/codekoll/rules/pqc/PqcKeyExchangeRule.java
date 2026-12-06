@@ -23,19 +23,23 @@ import org.jspecify.annotations.Nullable;
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
  * DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists that leave out TLS 1.3, JWE key
  * management, the Bouncy Castle and Nimbus classes that do the same, Google Tink hybrid
- * encryption parameters, Apache SSHD key exchange and Bouncy Castle OpenPGP encryption keys). Warning, not error: the
+ * encryption parameters, Apache SSHD key exchange, Bouncy Castle OpenPGP encryption keys and JSch's
+ * "kex" setting). Warning, not error: the
  * migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
 
   private static final RuleId ID = new RuleId("CK-PQC-KEY-EXCHANGE");
 
+  /** JSch's ML-KEM-768 with X25519 key exchange, present in the JSch releases that offer it. */
+  private static final String JSCH_MLKEM_CLASS = "com.jcraft.jsch.DH25519MLKEM768";
+
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.KEY_AGREEMENT,
       RequestType.KEM, RequestType.CIPHER, RequestType.TLS_NAMED_GROUP,
       RequestType.TLS_CIPHER_SUITE, RequestType.TLS_PROTOCOL, RequestType.JOSE_KEY_MANAGEMENT,
       RequestType.CIPHER_CLASS,
       RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS,
-      RequestType.TINK_HYBRID, RequestType.SSH_KEX, RequestType.OPENPGP);
+      RequestType.TINK_HYBRID, RequestType.SSH_KEX, RequestType.OPENPGP, RequestType.SSH_KEX_LIST);
 
   /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
   private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
@@ -61,7 +65,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
         + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange, Bouncy Castle "
-        + "OpenPGP encryption keys)";
+        + "OpenPGP encryption keys, JSch kex settings)";
   }
 
   @Override
@@ -88,7 +92,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "ML-KEM algorithm once the JOSE library supports one; for Tink hybrid encryption, use its X-Wing "
         + "KEM (ML-KEM-768 with X25519); for Apache SSHD, list mlkem768x25519 first or keep its default "
         + "key exchange list; for OpenPGP, Bouncy Castle 1.87 encrypts with ML-KEM-768 and X25519 "
-        + "(MLKEM768_X25519).";
+        + "(MLKEM768_X25519); for JSch, drop the kex setting (its default leads with "
+        + "mlkem768x25519-sha256) or list that first.";
   }
 
   @Override
@@ -96,6 +101,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
     return new TreePathScanner<>() {
       /** Resolved on the first finding only: most units have none and must not load platform symbols. */
       private @Nullable Boolean builtIn;
+      private @Nullable Boolean jschMlKem;
 
       @Override
       public Void visitCompilationUnit(CompilationUnitTree node, RuleContext ctx) {
@@ -103,7 +109,18 @@ public final class PqcKeyExchangeRule extends AbstractRule {
           return null;
         }
         builtIn = null;
+        jschMlKem = null;
         return super.visitCompilationUnit(node, ctx);
+      }
+
+      /** Whether the JSch on the classpath has ML-KEM key exchange; resolved on first use per unit. */
+      private boolean jschHasMlKem(RuleContext ctx) {
+        Boolean known = jschMlKem;
+        if (known == null) {
+          known = ctx.elements().getTypeElement(JSCH_MLKEM_CLASS) != null;
+          jschMlKem = known;
+        }
+        return known;
       }
 
       private boolean builtIn(RuleContext ctx) {
@@ -152,6 +169,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
                     // An OpenPGP key generator configures OpenPGP, not this exchange, either.
                     other -> other.type() != RequestType.TLS_NAMED_GROUP
                         && other.type() != RequestType.OPENPGP
+                        && other.type() != RequestType.SSH_KEX_LIST
                         && other.selectsPostQuantum(Family.ML_KEM)))
             .ifPresent(request -> {
               @Nullable String message = message(request, ctx);
@@ -169,6 +187,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         if (request.type() == RequestType.SSH_KEX) {
           return sshKexMessage(request, ctx);
         }
+        if (request.type() == RequestType.SSH_KEX_LIST) {
+          return sshKexListMessage(request, ctx);
+        }
         Optional<String> postQuantum = request.type() == RequestType.TLS_NAMED_GROUP
             ? request.firstPostQuantum(Family.ML_KEM)
             : Optional.empty();
@@ -178,6 +199,21 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         }
         List<String> ahead = request.vulnerableNamesAheadOf(Family.ML_KEM);
         return ahead.isEmpty() ? null : PqcGuidance.tlsGroupOrder(ahead, postQuantum.get());
+      }
+
+      /**
+       * A "kex" setting is one ordered list: led by a post-quantum entry, its classical entries are
+       * the fallback; with classical entries ahead of the first post-quantum one, those are reported.
+       */
+      private @Nullable String sshKexListMessage(PqcSites.Request request, RuleContext ctx) {
+        List<String> ahead = new ArrayList<>();
+        for (PqcSites.Named named : request.names()) {
+          if (named.classification() instanceof Classification.PostQuantum) {
+            return ahead.isEmpty() ? null : PqcGuidance.jschKexOrder(ahead, named.written());
+          }
+          ahead.add(named.written());
+        }
+        return PqcGuidance.jschKex(ahead, jschHasMlKem(ctx));
       }
 
       /**
