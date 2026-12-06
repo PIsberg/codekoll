@@ -1,5 +1,6 @@
 package io.codekoll.rules.pqc;
 
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
@@ -143,6 +144,12 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       public Void visitInstanceOf(InstanceOfTree node, RuleContext ctx) {
         check(node, ctx);
         return super.visitInstanceOf(node, ctx);
+      }
+
+      @Override
+      public Void visitBindingPattern(BindingPatternTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitBindingPattern(node, ctx);
       }
 
       private void check(Tree node, RuleContext ctx) {

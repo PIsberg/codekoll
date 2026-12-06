@@ -1,6 +1,7 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
@@ -453,7 +454,7 @@ final class PqcSites {
       Map.entry("javax.crypto.spec.DHPublicKeySpec", DH_PARAMETERS),
       Map.entry("javax.crypto.spec.DHPrivateKeySpec", DH_PARAMETERS));
 
-  /** Algorithm-specific key interfaces: a cast or type test to one ties the code to its family. */
+  /** Algorithm-specific key interfaces: a cast, type test or type pattern to one ties the code to its family. */
   private static final Map<String, Vulnerable> KEY_TYPES = Map.ofEntries(
       Map.entry("java.security.interfaces.RSAKey", RSA_KEY),
       Map.entry("java.security.interfaces.RSAPublicKey", RSA_KEY),
@@ -512,6 +513,19 @@ final class PqcSites {
       // The tested type, also for a binding pattern; null for a record pattern, which names no key.
       Tree type = test.getType();
       return type == null ? Optional.empty() : matchKeyType(path, test, type, ctx);
+    }
+    if (leaf instanceof BindingPatternTree binding) {
+      // A switch label or a record pattern's component; the pattern of an instanceof is reported
+      // as the test itself, so that one site is not reported twice.
+      TreePath parent = path.getParentPath();
+      Tree type = binding.getVariable().getType();
+      // A `var` component carries the inferred type as a synthesized tree with no end position on
+      // some JDKs (25), and as a tree simpleNameOf rejects on others (27): it is never written.
+      boolean written = type != null
+          && ctx.trees().getSourcePositions().getEndPosition(ctx.unit(), type) >= 0;
+      return !written || parent != null && parent.getLeaf() instanceof InstanceOfTree
+          ? Optional.empty()
+          : matchKeyType(path, binding, type, ctx);
     }
     return Optional.empty();
   }
@@ -1038,7 +1052,10 @@ final class PqcSites {
     return qualified.startsWith(NIMBUS_PACKAGE) || qualified.startsWith(BC_PACKAGE);
   }
 
-  /** {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}. */
+  /**
+   * {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}, {@code case RSAPublicKey rsa ->},
+   * {@code o instanceof Holder(RSAPublicKey rsa)}.
+   */
   private static Optional<Request> matchKeyType(TreePath path, Tree site, Tree typeTree, RuleContext ctx) {
     @Nullable Name simpleName = simpleNameOf(typeTree);
     if (simpleName == null || !isOneOf(simpleName, KEY_TYPE_SIMPLE_NAMES)) {

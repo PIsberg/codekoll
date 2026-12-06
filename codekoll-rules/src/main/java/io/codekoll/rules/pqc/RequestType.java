@@ -41,7 +41,7 @@ enum RequestType {
   JOSE_SIGNER_CLASS,
   /** A library class that generates keys, for example Bouncy Castle's {@code RSAKeyPairGenerator}. */
   KEY_PAIR_CLASS,
-  /** A cast or type test to an algorithm-specific key interface, for example {@code RSAPublicKey}. */
+  /** A cast, type test or type pattern to an algorithm-specific key interface, for example {@code RSAPublicKey}. */
   KEY_TYPE,
   /**
    * A Google Tink signature parameters class or constant, for example {@code EcdsaParameters} or
