@@ -480,7 +480,12 @@ TINK_TEMPLATE_NAME	VULNERABLE	XDH	KEY_ESTABLISHMENT	DHKEM_X25519_HKDF_SHA256_HKD
 # or resolveFactory, and a signature list given to BuiltinSignatures.parseSignatureList,
 # SshConfigFileReader.configureSignatures or a manager's setSignatureFactoriesNameList/Names are
 # classified here, so a name only JSch knows (ssh-ed448, the @ssh.com names) names no SSHD factory.
-# Not covered yet (#150): KeyPairProvider.SSH_RSA and the other key type strings,
+# The SSH_SIGNATURE wire names also classify the key type of KeyUtils.generateKeyPair(
+# KeyPairProvider.SSH_RSA, size), an SSHD host or user key, reported as a signature, for the 8 key
+# types it has a generating decoder for (certificate and sk- types throw there); a host key
+# provider's setAlgorithm("RSA") is classified by the KEY_PAIR_GENERATOR section instead, since its
+# generator is created with that JCA name, and only for a signing family. Not covered yet (#150): a
+# provider left at its default algorithm (EC), SecurityUtils.getKeyPairGenerator("RSA"),
 # parseDHFactoriesList(Collection) or of a String[], a statically imported parseDHFactoriesList,
 # a statically imported configureKeyExchanges, and the KexAlgorithms
 # config property read by SshConfigFileReader.configureKeyExchanges(manager, PropertyResolver, ...).

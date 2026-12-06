@@ -161,6 +161,14 @@ final class PqcCatalog {
     return new Vulnerable(family, role, name);
   }
 
+  /**
+   * {@code name} folded the way the catalog folds its keys, for a matcher that compares a written name
+   * against a closed list of library names case-insensitively.
+   */
+  static String folded(String name) {
+    return name.toUpperCase(Locale.ROOT);
+  }
+
   private static String key(RequestType type, String name) {
     String trimmed = name.trim();
     if (type == RequestType.TLS_PROTOCOL || type == RequestType.TINK_TEMPLATE_NAME
