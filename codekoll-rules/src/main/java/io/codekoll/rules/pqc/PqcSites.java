@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
@@ -614,6 +615,12 @@ final class PqcSites {
     if (bls.isPresent()) {
       return bls;
     }
+    if (call.getMethodSelect() instanceof IdentifierTree bare) {
+      Optional<Request> tink = matchTinkStaticCall(path, call, bare, ctx);
+      if (tink.isPresent()) {
+        return tink;
+      }
+    }
     if (call.getMethodSelect() instanceof MemberSelectTree factory) {
       Optional<Request> library = matchTinkCall(path, call, factory, ctx);
       if (library.isEmpty()) {
@@ -904,7 +911,53 @@ final class PqcSites {
     if (owner == null) {
       return Optional.empty();
     }
-    Name method = select.getIdentifier();
+    Optional<Request> request = tinkCall(path, call, owner, select.getIdentifier(), ctx);
+    return request.isPresent() && ctx.trees().getElement(new TreePath(path, select.getExpression()))
+            instanceof TypeElement type && inTink(type)
+        ? request
+        : Optional.empty();
+  }
+
+  /**
+   * The same calls statically imported and written bare: {@code ecdsaP256Template()},
+   * {@code get("ECDSA_P256")}. The call is resolved to the method it names, and the class declaring
+   * it stands in for the owner, so a project's own {@code builder()} or {@code get(...)} never
+   * matches.
+   */
+  private static Optional<Request> matchTinkStaticCall(TreePath path, MethodInvocationTree call,
+      IdentifierTree bare, RuleContext ctx) {
+    Name name = bare.getName();
+    if (!endsWith(name, "Template") && !isOneOf(name, TINK_FACTORIES) && !name.contentEquals("get")
+        && !name.contentEquals("generateEntryFromParametersName")) {
+      return Optional.empty();
+    }
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, bare));
+    return method instanceof ExecutableElement executable && executable.getModifiers().contains(Modifier.STATIC)
+            && executable.getEnclosingElement() instanceof TypeElement owner && inTink(owner)
+        ? tinkCall(path, call, owner.getSimpleName(), bare.getName(), ctx)
+        : Optional.empty();
+  }
+
+  /** Whether {@code name} ends with {@code suffix}, read in place: most calls fail this check. */
+  private static boolean endsWith(Name name, String suffix) {
+    int offset = name.length() - suffix.length();
+    if (offset < 0) {
+      return false;
+    }
+    for (int i = 0; i < suffix.length(); i++) {
+      if (name.charAt(offset + i) != suffix.charAt(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The Tink request for {@code owner.method(...)} by name alone; the caller checks that the owner is
+   * Tink's.
+   */
+  private static Optional<Request> tinkCall(TreePath path, MethodInvocationTree call, Name owner, Name method,
+      RuleContext ctx) {
     Optional<Request> request;
     if (isOneOf(owner, TINK_PARAMETER_CLASSES) && isOneOf(method, TINK_FACTORIES)) {
       request = tinkRequest(call, owner.toString(), owner.toString());
@@ -918,12 +971,9 @@ final class PqcSites {
         && call.getArguments().size() == 1) {
       request = tinkTemplateName(call, constantString(new TreePath(path, call.getArguments().get(0)), ctx));
     } else {
-      return Optional.empty();
+      request = Optional.empty();
     }
-    return request.isPresent() && ctx.trees().getElement(new TreePath(path, select.getExpression()))
-            instanceof TypeElement type && inTink(type)
-        ? request
-        : Optional.empty();
+    return request;
   }
 
   /** {@code PredefinedSignatureParameters.ECDSA_P256}, {@code HpkeParameters.KemId.X_WING}. */
