@@ -55,6 +55,13 @@ enum RequestType {
    * {@code EciesParameters} or {@code HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256}.
    */
   TINK_HYBRID,
+  /**
+   * A Google Tink key template name, for example {@code "ECDSA_P256"} in {@code KeyTemplates.get}. A
+   * catalog section only: a match is reported as {@link #TINK_SIGNATURE}, {@link #TINK_JWT_SIGNATURE}
+   * or {@link #TINK_HYBRID} by its role and its {@code JWT_} prefix. Names match exactly, as Tink's
+   * registry does.
+   */
+  TINK_TEMPLATE_NAME,
   /** An Apache SSHD key exchange constant, for example {@code BuiltinDHFactories.curve25519}. */
   SSH_KEX,
   /** An Apache SSHD signature constant, for example {@code BuiltinSignatures.ed25519}. */

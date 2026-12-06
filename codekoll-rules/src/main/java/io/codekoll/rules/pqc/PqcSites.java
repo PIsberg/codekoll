@@ -19,6 +19,7 @@ import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
+import io.codekoll.rules.pqc.Classification.PostQuantum;
 import io.codekoll.rules.pqc.Classification.Vulnerable;
 import io.codekoll.rules.support.RuleContext;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ import org.jspecify.annotations.Nullable;
  * Recognises places where code selects an algorithm: JCA/JCE factory calls, parameter
  * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
  * signature methods, JOSE constants, library classes that name their algorithm, and Google Tink's
- * parameters classes, key managers and constants, and Apache SSHD's key exchange and signature
+ * parameters classes, key managers, constants and key template names, and Apache SSHD's key exchange and signature
  * enums, Bouncy Castle OpenPGP's algorithm ids, key pair generators and key generators, and JSch's
  * "kex" setting and key type ids (matched only when their owner type resolves into the library's
  * package, except a "kex" list put into Properties or a Hashtable, or the jsch.kex system property). Only names that
@@ -848,7 +849,8 @@ final class PqcSites {
 
   /**
    * {@code EcdsaParameters.builder()}, {@code EcdsaSignKeyManager.ecdsaP256Template()},
-   * {@code SignatureKeyTemplates.createEcdsaKeyTemplate(...)}. Names are compared before anything is
+   * {@code SignatureKeyTemplates.createEcdsaKeyTemplate(...)},
+   * {@code KeyTemplates.get("ECDSA_P256")}. Names are compared before anything is
    * allocated or resolved: almost every call in a codebase fails the first check.
    */
   private static Optional<Request> matchTinkCall(TreePath path, MethodInvocationTree call,
@@ -866,6 +868,10 @@ final class PqcSites {
       request = tinkRequest(call, owner.toString(), method.toString());
     } else if (isOneOf(owner, TINK_TEMPLATE_CLASSES)) {
       request = tinkRequest(call, method.toString(), method.toString());
+    } else if ((owner.contentEquals("KeyTemplates") && method.contentEquals("get")
+        || owner.contentEquals("KeysetHandle") && method.contentEquals("generateEntryFromParametersName"))
+        && call.getArguments().size() == 1) {
+      request = tinkTemplateName(call, constantString(new TreePath(path, call.getArguments().get(0)), ctx));
     } else {
       return Optional.empty();
     }
@@ -893,6 +899,30 @@ final class PqcSites {
             && field.getEnclosingElement() instanceof TypeElement type && inTink(type)
         ? request
         : Optional.empty();
+  }
+
+  /**
+   * {@code KeyTemplates.get("ECDSA_P256")}, {@code KeysetHandle.generateEntryFromParametersName(...)}:
+   * a registered template name, reported under the Tink type of its use: a JWT signature by its
+   * {@code JWT_} prefix, hybrid encryption by its key-establishment role or ML-KEM family. A name that
+   * is not constant is not followed.
+   */
+  private static Optional<Request> tinkTemplateName(MethodInvocationTree call, @Nullable String name) {
+    if (name == null) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.TINK_TEMPLATE_NAME, name).map(classification -> {
+      RequestType type;
+      if (name.startsWith("JWT_")) {
+        type = RequestType.TINK_JWT_SIGNATURE;
+      } else if (classification instanceof Vulnerable vulnerable && vulnerable.role() == Role.KEY_ESTABLISHMENT
+          || classification instanceof PostQuantum postQuantum && postQuantum.family() == Family.ML_KEM) {
+        type = RequestType.TINK_HYBRID;
+      } else {
+        type = RequestType.TINK_SIGNATURE;
+      }
+      return new Request(call, type, List.of(new Named(name, classification)));
+    });
   }
 
   /** The request for the catalog entry of {@code lookup}, reported under the name {@code written}. */
