@@ -98,8 +98,8 @@ final class PqcGuidance {
           + "decrypted later. Apache SSHD 2.20.1 offers the hybrids mlkem768x25519 (ML-KEM-768 with "
           + "X25519) and sntrup761x25519: put BuiltinDHFactories.mlkem768x25519 first and keep " + written
           + " as fallback, or keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both. SSHD runs "
-          + "both through Bouncy Castle, which must be on the classpath: without it SSHD drops them from "
-          + "its defaults without a word.";
+          + "both through Bouncy Castle, which must be on the classpath (1.84 or later for ML-KEM): "
+          + "without it SSHD drops them from its defaults without a word.";
       case OPENPGP -> openPgp(names, Role.KEY_ESTABLISHMENT);
       case SSH_KEX_LIST -> jschKex(names, true);
       case KEM, KEM_CLASS -> written + " key encapsulation is quantum-vulnerable: traffic recorded "
@@ -232,6 +232,29 @@ final class PqcGuidance {
   /** Advice for a JSch "kex" list with classical entries ahead of a post-quantum one. */
   static String jschKexOrder(List<String> ahead, String postQuantum) {
     return sshKexOrder(ahead, postQuantum) + JSCH_RUNTIME;
+  }
+
+  /**
+   * SSHD 2.20.1 runs both post-quantum hybrids through Bouncy Castle on every Java version; ML-KEM
+   * needs 1.84 or later (MLKEMParameters is absent from 1.81 to 1.83, read with javap).
+   */
+  private static final String SSHD_RUNTIME = " SSHD runs mlkem768x25519-sha256 and sntrup761x25519-sha512 "
+      + "through Bouncy Castle, which must be on the classpath (1.84 or later for ML-KEM): without it they "
+      + "are unsupported, and "
+      + "NamedFactory.setUpTransformedFactories(true, ...) drops them, leaving the classical entries.";
+
+  /** Advice for an SSHD key exchange list parsed from wire names, without a post-quantum entry. */
+  static String sshdKexList(List<String> names) {
+    String written = String.join(", ", names);
+    return written + " SSH key exchange is quantum-vulnerable: recorded sessions can be decrypted later. "
+        + "Apache SSHD 2.20.1 offers mlkem768x25519-sha256 (ML-KEM-768 with X25519) and "
+        + "sntrup761x25519-sha512: put one first in the list and keep " + written + " as fallback, or "
+        + "keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both." + SSHD_RUNTIME;
+  }
+
+  /** Advice for an SSHD key exchange list with classical entries ahead of a post-quantum one. */
+  static String sshdKexListOrder(List<String> ahead, String postQuantum) {
+    return sshKexOrder(ahead, postQuantum) + SSHD_RUNTIME;
   }
 
   /** Advice for a quantum-vulnerable signature requested through {@code type}. */

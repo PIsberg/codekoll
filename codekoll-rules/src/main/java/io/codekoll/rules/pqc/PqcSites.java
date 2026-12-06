@@ -23,6 +23,7 @@ import io.codekoll.rules.pqc.Classification.PostQuantum;
 import io.codekoll.rules.pqc.Classification.Vulnerable;
 import io.codekoll.rules.support.RuleContext;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -392,14 +393,24 @@ final class PqcSites {
   }
 
   /**
-   * Whether the method enclosing {@code path} names a constant satisfying {@code test}: the
-   * counterpart of {@link #enclosingMethodContains} for field accesses such as
-   * {@code BuiltinDHFactories.mlkem768x25519}. Kept apart so that SSHD's constants never count as a
-   * JCA exchange's hybrid partner.
+   * Whether the method enclosing {@code path} names a post-quantum SSHD key exchange: a constant
+   * ({@code BuiltinDHFactories.mlkem768x25519}) or a list parsed from wire names that holds one. The
+   * method's key exchange list is then built some other way than the site shows. Kept apart from
+   * {@link #enclosingMethodContains} so that SSHD never counts as a JCA exchange's hybrid partner.
    */
-  static boolean enclosingMethodSelects(TreePath path, RuleContext ctx, Predicate<Request> test) {
-    return anyInEnclosingMethod(path, site -> isConstantSite(site.getLeaf())
-        && match(site, ctx).filter(test).isPresent());
+  static boolean enclosingMethodNamesSshdPostQuantum(TreePath path, RuleContext ctx) {
+    return anyInEnclosingMethod(path, site -> {
+      Tree leaf = site.getLeaf();
+      if (isConstantSite(leaf)) {
+        return match(site, ctx)
+            .filter(request -> request.type() == RequestType.SSH_KEX && request.allPostQuantum())
+            .isPresent();
+      }
+      return isSshdKexList(leaf) && match(site, ctx)
+          .filter(request -> request.type() == RequestType.SSH_KEX_LIST && request.names().stream()
+              .anyMatch(named -> named.classification() instanceof PostQuantum))
+          .isPresent();
+    });
   }
 
   /**
@@ -594,6 +605,9 @@ final class PqcSites {
       }
       if (library.isEmpty()) {
         library = matchJschKeyType(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchSshdKexList(path, call, factory, ctx);
       }
       if (library.isPresent()) {
         return library;
@@ -1191,13 +1205,18 @@ final class PqcSites {
   }
 
   /**
-   * A kex list in written order. An entry the catalog does not know, other than the extension
-   * markers, may be a key exchange registered by the project (JSch.setConfig(name, class)), perhaps a
-   * post-quantum one, so the whole list is left alone.
+   * A JSch kex list or an SSHD parsed list in written order. An entry the catalog does not know, other
+   * than the extension markers, may be a key exchange registered by the project
+   * (JSch.setConfig(name, class), BuiltinDHFactories.registerExtension), perhaps a post-quantum one,
+   * so the whole list is left alone.
    */
   private static Optional<Request> kexList(Tree site, String value) {
+    return kexList(site, PqcCatalog.splitList(value));
+  }
+
+  private static Optional<Request> kexList(Tree site, List<String> entries) {
     List<Named> names = new ArrayList<>();
-    for (String name : PqcCatalog.splitList(value)) {
+    for (String name : entries) {
       Optional<Classification> classification = PqcCatalog.classify(RequestType.SSH_KEX_LIST, name);
       if (classification.isPresent()) {
         names.add(new Named(name, classification.get()));
@@ -1206,6 +1225,50 @@ final class PqcSites {
       }
     }
     return names.isEmpty() ? Optional.empty() : Optional.of(new Request(site, RequestType.SSH_KEX_LIST, names));
+  }
+
+  /**
+   * {@code BuiltinDHFactories.parseDHFactoriesList("curve25519-sha256,ecdh-sha2-nistp256")}, or the
+   * names as separate constant arguments: an SSHD key exchange list in written order, judged like a
+   * JSch "kex" list. SSHD splits on ',' without trimming and resolves each entry ignoring case, so an
+   * entry with spaces around it, or an empty one, names no factory and is dropped: it is skipped here
+   * too. An unknown name may be an extension the project registered, so it leaves the list alone.
+   */
+  private static Optional<Request> matchSshdKexList(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!select.getIdentifier().contentEquals("parseDHFactoriesList") || call.getArguments().isEmpty()) {
+      return Optional.empty();
+    }
+    List<String> entries = new ArrayList<>();
+    for (ExpressionTree argument : call.getArguments()) {
+      @Nullable String value = constantString(new TreePath(path, argument), ctx);
+      if (value == null) {
+        return Optional.empty();
+      }
+      if (call.getArguments().size() == 1) {
+        entries.addAll(Arrays.asList(value.split(",", -1)));
+      } else {
+        entries.add(value);
+      }
+    }
+    entries.removeIf(entry -> entry.isEmpty() || !entry.equals(entry.strip()));
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
+    return method != null && method.getEnclosingElement() instanceof TypeElement owner
+            && owner.getSimpleName().contentEquals(SSHD_KEX_OWNER)
+            && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
+        ? kexList(call, entries)
+        : Optional.empty();
+  }
+
+  /**
+   * Whether {@code tree} is an SSHD key exchange list parsed from wire names, not a JSch setting. The
+   * method name suffices for a matched request: matchSshdKexList is the only matcher that makes an
+   * SSH_KEX_LIST request at a parseDHFactoriesList call, and JSch's come from setConfig, put and
+   * setProperty.
+   */
+  static boolean isSshdKexList(Tree tree) {
+    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
+        && select.getIdentifier().contentEquals("parseDHFactoriesList");
   }
 
   /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */
