@@ -125,7 +125,7 @@ public final class StreamReuseRule extends AbstractRule {
         List<Tree> pa = ancestry(a, ctx);
         List<Tree> pb = ancestry(b, ctx);
         int i = 0;
-        while (i < pa.size() && i < pb.size() && pa.get(i) == pb.get(i)) {
+        while (i < pa.size() && i < pb.size() && pa.get(i).equals(pb.get(i))) {
           i++;
         }
         if (i == 0 || i >= pa.size() || i >= pb.size()) {
@@ -135,12 +135,12 @@ public final class StreamReuseRule extends AbstractRule {
         Tree x = pa.get(i);
         Tree y = pb.get(i);
         if (common instanceof ConditionalExpressionTree c) {
-          return (x == c.getTrueExpression() && y == c.getFalseExpression())
-              || (x == c.getFalseExpression() && y == c.getTrueExpression());
+          return (x.equals(c.getTrueExpression()) && y.equals(c.getFalseExpression()))
+              || (x.equals(c.getFalseExpression()) && y.equals(c.getTrueExpression()));
         }
         if (common instanceof IfTree t) {
-          return (x == t.getThenStatement() && y == t.getElseStatement())
-              || (x == t.getElseStatement() && y == t.getThenStatement());
+          return (x.equals(t.getThenStatement()) && y.equals(t.getElseStatement()))
+              || (x.equals(t.getElseStatement()) && y.equals(t.getThenStatement()));
         }
         if (common instanceof SwitchTree || common instanceof SwitchExpressionTree) {
           return x instanceof CaseTree && y instanceof CaseTree;

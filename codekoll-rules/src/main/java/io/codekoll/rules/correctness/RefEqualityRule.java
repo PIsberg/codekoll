@@ -119,7 +119,7 @@ public final class RefEqualityRule extends AbstractRule {
         ExpressionTree receiver = unwrap(select.getExpression());
         // new String(s).intern() == s: the copy keeps s itself out of the pool as a side effect.
         if (receiver instanceof NewClassTree created && created.getArguments().size() == 1
-            && created.getIdentifier().toString().equals("String")) {
+            && "String".equals(created.getIdentifier().toString())) {
           receiver = unwrap(created.getArguments().get(0));
         }
         return receiver.toString().equals(unwrap(other).toString());
