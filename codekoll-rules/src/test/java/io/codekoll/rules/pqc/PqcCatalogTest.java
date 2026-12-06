@@ -29,6 +29,268 @@ class PqcCatalogTest {
         vulnerable(RequestType.SIGNATURE, "sha256withecdsa").canonicalName());
   }
 
+  /**
+   * Third-party provider signature spellings, read with javap from Conscrypt 2.5.2's OpenSSLProvider and
+   * Bouncy Castle 1.87, which builds digest + WITH/with/With/"/" + algorithm at run time (#150).
+   */
+  @Test
+  void providerSignatureSpellingsClassifyByTheirSignaturePart() {
+    Map<String, Family> expected = new LinkedHashMap<>();
+    expected.put("SHA256withRSA/PSS", Family.RSASSA_PSS);
+    expected.put("SHA256withRSAandMGF1", Family.RSASSA_PSS);
+    expected.put("SHA3-256WITHRSAANDMGF1", Family.RSASSA_PSS);
+    expected.put("NONEWITHRSASSA-PSS", Family.RSASSA_PSS);
+    expected.put("SHA256withRSAEncryption", Family.RSA);
+    expected.put("RIPEMD160WithRSA/ISO9796-2", Family.RSA);
+    expected.put("RIPEMD160WITHRSA", Family.RSA);
+    expected.put("SHA256/RSA", Family.RSA);
+    expected.put("ECDSAwithSHA1", Family.EC);
+    expected.put("SHA256WITHDETECDSA", Family.EC);
+    expected.put("SHA256WITHCVC-ECDSA", Family.EC);
+    expected.put("RIPEMD160withECDSA", Family.EC);
+    expected.put("SHA256/ECDSA", Family.EC);
+    expected.put("1.3.14.3.2.26with1.2.840.10040.4.1", Family.DSA);
+    expected.put("SHA3-256WITHDDSA", Family.DSA);
+    expected.put("SHA256WITHECDDSA", Family.EC);
+    expected.put("SHA256WITHECNR", Family.EC);
+    expected.put("SHA256WITHDETDSA", Family.DSA);
+    expected.put("SHA256WITHRSAANDSHAKE128", Family.RSASSA_PSS);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.10", Family.RSASSA_PSS);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.1", Family.RSA);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.10045.2.1", Family.EC);
+    expected.put("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.11", Family.RSA);
+    expected.put("1.3.14.3.2.26with1.2.840.10040.4.3", Family.DSA);
+    expected.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.SIGNATURE, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+      assertEquals(name, entry.canonicalName(), name);
+    });
+    // ECDSAWITHMLDSA65: the second part is read first, so the post-quantum part decides.
+    for (String postQuantum : List.of("SHA512WITHMLDSA65", "SHA256WITHXMSS", "HASHWITHSLHDSA", "ECDSAWITHMLDSA65")) {
+      assertInstanceOf(PostQuantum.class, classify(RequestType.SIGNATURE, postQuantum), postQuantum);
+    }
+    // A classical part beside a post-quantum name that no part starts with is a composite or a
+    // misspelling, not a classical signature: unclassified, never reported.
+    for (String unknown : List.of("SHA256WITHFOO", "RSAWITH", "ECDSA/", "WITHRSA", "SHA256/FOO",
+        "SHA256WITHRSAANDMLDSA", "SHA256withRSA+Dilithium2", "SHA256WITHECDSA-MLDSA65")) {
+      assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, unknown).isEmpty(), unknown);
+    }
+    // The grammar is the Signature section's: a key agreement spelling is not a signature.
+    assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, "FOOWITHRSA").isEmpty());
+    // And the JDK completeness gate does not see it, so a new JDK name still needs a row.
+    assertTrue(PqcCatalog.classifyListed(RequestType.SIGNATURE, "SHA256withRSA/PSS").isEmpty());
+    assertEquals(PqcCatalog.classify(RequestType.SIGNATURE, "SHA256withECDSA"),
+        PqcCatalog.classifyListed(RequestType.SIGNATURE, "SHA256withECDSA"));
+  }
+
+  /**
+   * Bouncy Castle 1.87's signature names with no digest part, and its DSTU 4145 and hyphenated GOST
+   * spellings, read with javap from its Mappings classes (#150).
+   */
+  @Test
+  void bouncyCastleBareAndRegionalSignatureNamesClassify() {
+    Map<String, Family> expected = new LinkedHashMap<>();
+    for (String name : List.of("ECDSA", "DETECDSA", "ECDDSA", "DSTU4145", "DSTU-4145", "DSTU-4145-2002",
+        "GOST3411WITHDSTU4145LE", "ECGOST-3410", "GOST-3410-2001", "NONEWITHGOST-3410-2001", "GOST-3410-2012-256",
+        "GOST-3410-2018-512")) {
+      expected.put(name, Family.EC);
+    }
+    for (String name : List.of("DDSA", "DETDSA", "GOST-3410", "GOST-3410-94")) {
+      expected.put(name, Family.DSA);
+    }
+    expected.put("RSA", Family.RSA);
+    expected.put("RAWRSA", Family.RSA);
+    expected.put("RSAPSS", Family.RSASSA_PSS);
+    expected.put("RAWRSAPSS", Family.RSASSA_PSS);
+    expected.put("RAWRSASSA-PSS", Family.RSASSA_PSS);
+    expected.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.SIGNATURE, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    });
+    // The regional families are tokens, so a key pair generator of the same name is key material,
+    // and the role follows the request type.
+    assertEquals(Family.EC, vulnerable(RequestType.KEY_PAIR_GENERATOR, "DSTU4145").family());
+    assertEquals(Family.EC, vulnerable(RequestType.KEY_PAIR_GENERATOR, "ECGOST-3410").family());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_AGREEMENT, "GOST-3410-2001").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.KEY_PAIR_GENERATOR, "GOST-3410").role());
+    // Bouncy Castle's EC key pair generators and factories by algorithm: KeyPairGenerator.getInstance("ECDSA", "BC").
+    for (RequestType type : List.of(RequestType.KEY_PAIR_GENERATOR, RequestType.KEY_FACTORY)) {
+      assertEquals(Family.EC, vulnerable(type, "ECDSA").family());
+      assertEquals(Family.EC, vulnerable(type, "ECDH").family());
+    }
+  }
+
+  /**
+   * Bouncy Castle 1.87's key agreements with a KDF, IES ciphers and PSS parameter names, read with javap
+   * from its DH, EC, EdEC and RSA Mappings classes (#150).
+   */
+  @Test
+  void bouncyCastleAgreementCipherAndParameterNamesClassify() {
+    Map<String, Family> agreements = new LinkedHashMap<>();
+    agreements.put("ECDHWITHSHA256KDF", Family.EC);
+    agreements.put("ECDHWITHSHA384HKDF", Family.EC);
+    agreements.put("ECKAEGWITHSHA256KDF", Family.EC);
+    agreements.put("DHWITHSHA256KDF", Family.DH);
+    agreements.put("DHUWITHSHA1CKDF", Family.DH);
+    agreements.put("MQVWITHSHA256KDF", Family.DH);
+    agreements.put("X25519WITHSHA256CKDF", Family.XDH);
+    agreements.put("X25519UWITHSHA256KDF", Family.XDH);
+    agreements.put("X448withSHA512HKDF", Family.XDH);
+    agreements.put("XDHwithSHA256HKDF", Family.XDH);
+    agreements.put("X448UWITHSHA512KDF", Family.XDH);
+    agreements.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.KEY_AGREEMENT, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.KEY_ESTABLISHMENT, entry.role(), name);
+      assertEquals(name, entry.canonicalName(), name);
+    });
+    // The agreement part matches exactly, the tail must be a KDF, and a post-quantum name anywhere
+    // leaves the name unclassified, as the signature grammar does.
+    for (String unknown : List.of("FOOWITHSHA256KDF", "ECDHWITH", "NH", "DHXWITHSHA256KDF", "X25519WITHMLKEM768",
+        "ECDHWITHSHA256KDFANDMLKEM768", "ECDHWITHSHA256", "X25519WITHML-KEM-768KDF")) {
+      assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, unknown).isEmpty(), unknown);
+    }
+    // Like the signature grammar, the completeness gate does not see the agreement one.
+    assertTrue(PqcCatalog.classifyListed(RequestType.KEY_AGREEMENT, "ECDHWITHSHA256KDF").isEmpty());
+
+    Map<String, Family> ciphers = new LinkedHashMap<>();
+    ciphers.put("IES", Family.DH);
+    ciphers.put("IESWITHAES-CBC", Family.DH);
+    ciphers.put("IESwithAES-CBC", Family.DH);
+    ciphers.put("IESWITHDESEDE-CBC", Family.DH);
+    ciphers.put("DHIESwithAES-CBC", Family.DH);
+    ciphers.put("XIES", Family.XDH);
+    ciphers.put("XIESwithSHA256andAES-CBC", Family.XDH);
+    ciphers.put("RSA-KTS-KEM-KWS", Family.RSA);
+    ciphers.put("ETSIKEMWITHSHA256", Family.EC);
+    ciphers.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.CIPHER, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.KEY_ESTABLISHMENT, entry.role(), name);
+    });
+    for (String unknown : List.of("BIKE", "HQC128", "XWING")) {
+      assertTrue(PqcCatalog.classify(RequestType.CIPHER, unknown).isEmpty(), unknown);
+    }
+
+    for (String name : List.of("SHA256WITHRSAANDMGF1", "NONEWITHRSAPSS", "SHA256withRSA/PSS", "RSAPSS", "RAWRSAPSS")) {
+      Vulnerable entry = vulnerable(RequestType.ALGORITHM_PARAMETERS, name);
+      assertEquals(Family.RSASSA_PSS, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    }
+    // Only PSS parameters take the signature grammar's verdict; IES parameters are shared by the DH,
+    // EC and XDH IES ciphers, so no one family fits.
+    for (String unknown : List.of("SHA256WITHECDSA", "SHA256withRSA", "IES")) {
+      assertTrue(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, unknown).isEmpty(), unknown);
+    }
+  }
+
+  /**
+   * Bouncy Castle 1.87's last classical textual JCA names (its OID aliases are not covered yet): EdDSA
+   * parameters (edec.AlgorithmParametersSpi) and the ECDH generator it also registers as ECDHWITHSHA1KDF
+   * (ec.KeyPairGeneratorSpi$ECDH), read with javap (#150).
+   */
+  @Test
+  void bouncyCastleEdDsaParametersAndKdfGeneratorClassify() {
+    for (String name : List.of("ED25519", "ED448", "1.3.101.112", "OID.1.3.101.113")) {
+      Vulnerable entry = vulnerable(RequestType.ALGORITHM_PARAMETERS, name);
+      assertEquals(Family.EDDSA, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    }
+    Vulnerable generator = vulnerable(RequestType.KEY_PAIR_GENERATOR, "ECDHWITHSHA1KDF");
+    assertEquals(Family.EC, generator.family());
+    assertEquals(Role.KEY_MATERIAL, generator.role());
+    // Only the generator name exists; the agreement grammar stays a KeyAgreement grammar.
+    assertTrue(PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, "ECDHWITHSHA256KDF").isEmpty());
+    // CONTEXT parameters carry the context string of ML-DSA, SLH-DSA and composite signatures.
+    assertTrue(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "CONTEXT").isEmpty());
+  }
+
+  /**
+   * Bouncy Castle 1.87's run-time OID aliases of classical algorithms, read with javap from its
+   * asymmetric Mappings classes (#150): exact OIDs, or whole arcs that hold only classical algorithms.
+   */
+  @Test
+  void bouncyCastleOidAliasesClassify() {
+    List<Object[]> cases = List.of(
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.3.133.16.840.63.0.2", Family.EC},
+        new Object[] {RequestType.KEY_FACTORY, "OID.1.3.132.1.14.3", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.3.132.1.15.0", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "0.4.0.127.0.7.1.1.5.1.1.6", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.840.113549.1.9.16.3.5", Family.DH},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.840.113549.1.9.16.3.20", Family.XDH},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.156.10197.1.301.2", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.156.10197.1.302.2", Family.PAIRING},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.643.2.2.96", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.643.7.1.1.6.2", Family.EC},
+        new Object[] {RequestType.KEY_FACTORY, "1.2.840.10046.2.1", Family.DH},
+        new Object[] {RequestType.KEY_FACTORY, "1.2.804.2.1.1.1.1.3.1.1.1.1", Family.EC},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.3.14.7.2.1.1", Family.DH},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.2.643.2.2.20", Family.DSA},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.2.643.7.1.1.1.2", Family.EC},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "2.5.8.1.1", Family.RSA},
+        new Object[] {RequestType.ALGORITHM_PARAMETERS, "2.5.8.1.1", Family.RSA},
+        new Object[] {RequestType.ALGORITHM_PARAMETER_GENERATOR, "OID.1.2.643.2.2.20", Family.DSA},
+        new Object[] {RequestType.CIPHER, "1.2.840.113549.1.1.1", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.0.18033.2.2.4", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.2.840.113549.1.9.16.3.14", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.2.156.10197.1.301.3.2.11", Family.EC},
+        new Object[] {RequestType.CIPHER, "1.2.156.10197.1.302.3", Family.PAIRING},
+        new Object[] {RequestType.SIGNATURE, "1.2.840.113549.1.1.3", Family.RSA},
+        new Object[] {RequestType.SIGNATURE, "1.3.36.3.3.1.4", Family.RSA},
+        new Object[] {RequestType.SIGNATURE, "1.3.36.3.3.2.2", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.3.6.1.5.5.7.6.31", Family.RSASSA_PSS},
+        new Object[] {RequestType.SIGNATURE, "1.3.6.1.5.5.7.6.32", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "0.4.0.127.0.7.2.2.2.2.5", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "0.4.0.127.0.7.1.1.4.1.11", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.2.2.3", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.2.2.4", Family.DSA},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.7.1.1.3.3", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.156.10197.1.501", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.156.10197.1.302.1", Family.PAIRING});
+    for (Object[] c : cases) {
+      RequestType type = (RequestType) c[0];
+      String oid = (String) c[1];
+      Vulnerable entry = vulnerable(type, oid);
+      assertEquals(c[2], entry.family(), oid);
+      assertEquals(oid, entry.canonicalName(), oid);
+    }
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_AGREEMENT, "1.3.132.1.11.1").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.SIGNATURE, "1.3.36.3.3.2.1").role());
+    assertEquals(Role.KEY_MATERIAL, vulnerable(RequestType.KEY_FACTORY, "1.3.132.1.11.1").role());
+    // A key of a family the JDK's own rows give one role keeps that role through a provider name.
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_FACTORY, "1.2.840.10046.2.1").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_PAIR_GENERATOR, "1.3.14.7.2.1.1").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_PAIR_GENERATOR, "ElGamal").role());
+    assertEquals(Role.KEY_ESTABLISHMENT,
+        vulnerable(RequestType.ALGORITHM_PARAMETER_GENERATOR, "OID.1.3.14.7.2.1.1").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.KEY_PAIR_GENERATOR, "1.2.643.2.2.20").role());
+    // The RSASSA-PSS OID goes ahead of the PKCS #1 arc.
+    Vulnerable pss = vulnerable(RequestType.ALGORITHM_PARAMETER_GENERATOR, "1.2.840.113549.1.1.10");
+    assertEquals(Family.RSASSA_PSS, pss.family());
+    assertEquals(Role.SIGNATURE, pss.role());
+    // An arc matches only a name made of OID digits: a composite spelling keeps its post-quantum verdict.
+    assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, "1.3.132.1.11.1WITHML-KEM").orElseThrow()
+        instanceof PostQuantum);
+    // The OAEP parameter OID is padding like OAEP, while the same OID as a Cipher is RSA.
+    assertEquals(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "OAEP"),
+        PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "OID.1.2.840.113549.1.1.7"));
+    assertEquals(Family.RSA, vulnerable(RequestType.CIPHER, "1.2.840.113549.1.1.7").family());
+    // HSS/LMS keeps its JDK post-quantum row.
+    assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, "1.2.840.113549.1.9.16.3.17").orElseThrow()
+        instanceof PostQuantum);
+    // Arcs end at a dot and exact OIDs match whole. Mixed arcs stay unclassified past their listed OIDs:
+    // composite ML-DSA under PKIX, a GOST digest, GOST 2012's digest arc, the EAC RSA arc, the SM2
+    // curve and an SM4 mode.
+    for (String unknown : List.of("1.3.132.1.110", "2.5.8.1.10", "1.3.6.1.5.5.7.6.37", "1.2.643.2.2.9",
+        "1.2.840.113549.1.9.16.3.50", "1.2.643.7.1.1.2.2", "0.4.0.127.0.7.2.2.2.1.2", "1.2.156.10197.1.301",
+        "1.2.156.10197.1.104.2")) {
+      assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, unknown).isEmpty(), unknown);
+      assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, unknown).isEmpty(), unknown);
+    }
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {
@@ -300,7 +562,7 @@ class PqcCatalogTest {
 
   /**
    * Names only a third-party provider registers, spelled as Bouncy Castle 1.83 registers them.
-   * Matched by family prefix because BC registers 13 ECIES spellings and 20 SM2 ones.
+   * Matched by family token anywhere in the name because BC registers 13 ECIES spellings and 20 SM2 ones.
    */
   @Test
   void providerSpecificClassicalNamesAreVulnerable() {

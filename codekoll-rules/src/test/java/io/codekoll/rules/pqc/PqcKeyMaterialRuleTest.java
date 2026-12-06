@@ -237,4 +237,39 @@ class PqcKeyMaterialRuleTest {
         }
         """);
   }
+
+  /** Bouncy Castle 1.87's PSS parameters, spelled like PSS signatures (#150). */
+  @Test
+  void reportsBouncyCastlePssParameterNames() {
+    RuleTestHarness.assertFixture(rule, "BCAP1", """
+        import java.security.AlgorithmParameters;
+        class BCAP1 {
+          void m() throws Exception {
+            AlgorithmParameters.getInstance("SHA256WITHRSAANDMGF1", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("RSAPSS", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("IES", "BC");
+          }
+        }
+        """);
+  }
+
+
+  /** Bouncy Castle 1.87's EdDSA parameters and its ECDHWITHSHA1KDF generator name (#150). */
+  @Test
+  void reportsBouncyCastleEdDsaParametersAndKdfGenerator() {
+    RuleTestHarness.assertFixture(rule, "BCAP2", """
+        import java.security.AlgorithmParameters;
+        import java.security.KeyPairGenerator;
+        class BCAP2 {
+          void m() throws Exception {
+            AlgorithmParameters.getInstance("ED25519", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("1.3.101.113", "BC"); // :: CK-PQC-KEY-MATERIAL
+            KeyPairGenerator.getInstance("ECDHWITHSHA1KDF", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("CONTEXT", "BC");
+            KeyPairGenerator.getInstance("1.3.133.16.840.63.0.2", "BC"); // :: CK-PQC-KEY-MATERIAL
+          }
+        }
+        """);
+  }
+
 }

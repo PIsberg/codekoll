@@ -2,10 +2,12 @@ package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CaseTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConstantCaseLabelTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
@@ -13,6 +15,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
@@ -40,6 +43,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeMirror;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -202,19 +206,62 @@ final class PqcSites {
    * Google Tink's subtle key generation and raw agreement helpers (1.24.0, read with javap), by owner
    * and method, with the JCA request each stands for: they choose a classical algorithm without any
    * Tink parameters class, and the JCA request's classification and advice fit them.
-   * {@code Ed25519Sign.KeyPair.newKeyPairFromSeed} loads a key from its seed, the private key, so it is
-   * a key factory request; {@code X25519.publicFromPrivate} only derives the public half of a key
-   * already reported, so it is not listed.
+   * {@code Ed25519Sign.KeyPair.newKeyPairFromSeed} loads a key from its seed, the private key, and
+   * {@code EllipticCurves.getEcPublicKey}/{@code getEcPrivateKey} load an EC key from its encoding, so
+   * they are key factory requests; {@code getNistP256Params()} and {@code getCurveSpec(curve)} return an
+   * {@code ECParameterSpec}, so they are the parameter specification it is, exempt beside a generation of
+   * the same family; {@code X25519.publicFromPrivate} only derives the public half of a key already
+   * reported, and {@code pointDecode}/{@code pointEncode} only convert a point of a curve already chosen,
+   * so they are not listed. {@code SubtleUtil.toEcdsaAlgo(hash)} and {@code toRsaSsaPkcs1Algo(hash)} build
+   * the JCA signature name ({@code SHA256withECDSA}) a later {@code getInstance} is given, where the name
+   * is no longer a constant, so the builder is the signature request.
    */
-  private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.of(
-      "EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC"),
-      "EllipticCurves.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "ECDH"),
-      "X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519"),
-      "X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519"),
-      "Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519"),
-      "Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519"));
-  private static final List<String> TINK_KEY_HELPER_METHODS = List.of("generateKeyPair", "computeSharedSecret",
-      "generatePrivateKey", "newKeyPair", "newKeyPairFromSeed");
+  private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.ofEntries(
+      Map.entry("EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC")),
+      Map.entry("EllipticCurves.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "ECDH")),
+      Map.entry("EllipticCurves.getEcPublicKey", Map.entry(RequestType.KEY_FACTORY, "EC")),
+      Map.entry("EllipticCurves.getEcPrivateKey", Map.entry(RequestType.KEY_FACTORY, "EC")),
+      Map.entry("EllipticCurves.getNistP256Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getNistP384Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getNistP521Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getCurveSpec", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519")),
+      Map.entry("X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519")),
+      Map.entry("Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519")),
+      Map.entry("Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519")),
+      Map.entry("SubtleUtil.toEcdsaAlgo", Map.entry(RequestType.SIGNATURE, "ECDSA")),
+      Map.entry("SubtleUtil.toRsaSsaPkcs1Algo", Map.entry(RequestType.SIGNATURE, "RSA")));
+  /** Tink's {@code EllipticCurvesUtil} curve parameter constants; see {@link #tinkCurveParams}. */
+  private static final List<String> TINK_CURVE_PARAMS =
+      List.of("NIST_P256_PARAMS", "NIST_P384_PARAMS", "NIST_P521_PARAMS");
+  /** Methods whose arguments are compared, not used: {@code equals}, Tink's spec comparisons. */
+  private static final List<String> SPEC_COMPARISONS =
+      List.of("equals", "contains", "isSameEcParameterSpec", "isNistEcParameterSpec");
+  /** Methods that compare their receiver with the argument. */
+  private static final List<String> SPEC_RECEIVER_COMPARISONS = List.of("equals");
+  /** {@code ECParameterSpec}'s getters, whose results are compared the way the spec is. */
+  private static final List<String> SPEC_GETTERS = List.of("getCurve", "getOrder", "getGenerator", "getCofactor");
+  private static final List<String> TINK_KEY_HELPER_METHODS = TINK_KEY_HELPERS.keySet().stream()
+      .map(helper -> helper.substring(helper.lastIndexOf('.') + 1)).distinct().toList();
+
+  /**
+   * Google Tink's {@code PemKeyType} constants (1.24.0, both the deprecated {@code subtle} enum and
+   * {@code com.google.crypto.tink.PemKeyType}; read with javap), by the prefix of the constant's name,
+   * with the JCA key factory {@code readKey} loads the key through: its {@code keyType}, "RSA" for every
+   * RSA constant, PSS included, and "EC". {@code ED25519.readKey} throws and the {@code ML_DSA_*} keys
+   * are post-quantum, so neither is listed.
+   */
+  private static final List<Map.Entry<String, String>> TINK_PEM_KEY_FACTORIES = List.of(
+      Map.entry("RSA_", "RSA"), Map.entry("ECDSA_", "EC"));
+
+  /**
+   * The same constants given to {@code SignaturePemKeysetReader.Builder.addPem(pem, type)}, with the
+   * signature algorithm of the Tink verification key it builds from the PEM key (the reader converts
+   * to RSASSA-PSS, RSASSA-PKCS1, ECDSA or Ed25519 parameters; {@code ML_DSA_*} to ML-DSA, not listed).
+   */
+  private static final List<Map.Entry<String, String>> TINK_PEM_SIGNATURES = List.of(
+      Map.entry("RSA_PSS_", "RSASSA-PSS"), Map.entry("RSA_SIGN_PKCS1_", "RSA"), Map.entry("ECDSA_", "ECDSA"),
+      Map.entry("ED25519", "Ed25519"));
 
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
@@ -686,6 +733,10 @@ final class PqcSites {
     if (tinkHelper.isPresent()) {
       return tinkHelper;
     }
+    Optional<Request> tinkPem = matchTinkPemKey(path, call, ctx);
+    if (tinkPem.isPresent()) {
+      return tinkPem;
+    }
     if (call.getMethodSelect() instanceof IdentifierTree bare) {
       Optional<Request> tink = matchTinkStaticCall(path, call, bare, ctx);
       if (tink.isPresent()) {
@@ -1139,11 +1190,13 @@ final class PqcSites {
   }
 
   /**
-   * A Tink or SSHD constant written without its owner, because it is statically imported
-   * ({@code ECDSA_P256}, {@code curve25519}). An identifier is resolved first: that is a lookup of
-   * the symbol javac already attached, and most identifiers stop at it (a local, a method, a type).
-   * Only a field whose owner has one of the constant types' simple names goes on to the owner's
-   * package check, so a same-named field of another class is never reported.
+   * A Tink, SSHD, JDK {@code NamedParameterSpec} or JOSE constant written without its owner, because it
+   * is statically imported ({@code ECDSA_P256}, {@code curve25519}, {@code X25519}, {@code ES256}). An
+   * identifier is resolved first: that is a lookup of the symbol javac already attached, and most
+   * identifiers stop at it (a local, a method, a type). Only a field whose owner is
+   * {@code NamedParameterSpec} itself, or one of Tink's or SSHD's constant types by simple name and
+   * package, or has a JOSE type's simple name (as the qualified form is matched, so a project type of
+   * that name can match; its own uses and case labels are not reported) goes on.
    */
   private static Optional<Request> matchBareConstant(TreePath path, IdentifierTree identifier,
       RuleContext ctx) {
@@ -1154,8 +1207,85 @@ final class PqcSites {
       return Optional.empty();
     }
     Name ownerName = owner.getSimpleName();
-    Optional<Request> tink = tinkConstant(path, identifier, ownerName, identifier.getName(), ctx);
-    return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, identifier.getName(), ctx);
+    Name field = identifier.getName();
+    if (owner.getQualifiedName().contentEquals(NAMED_PARAMETER_SPEC)) {
+      return namedSpecConstant(identifier, field.toString());
+    }
+    if (isOneOf(ownerName, JOSE_TYPES)) {
+      // Matched by simple name, so a project's own type of that name is possible: its own uses and
+      // a case label (which compares, never chooses) are not the client choosing an algorithm.
+      return isCaseLabel(path) || withinType(path, owner, ctx) ? Optional.empty()
+          : joseConstant(identifier, field.toString());
+    }
+    Optional<Request> curve = tinkCurveParams(path, identifier, ownerName, field, ctx);
+    if (curve.isPresent()) {
+      return curve;
+    }
+    Optional<Request> tink = tinkConstant(path, identifier, ownerName, field, ctx);
+    return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, field, ctx);
+  }
+
+  /**
+   * {@code EllipticCurvesUtil.NIST_P256_PARAMS} (and {@code P384}, {@code P521}): the
+   * {@code ECParameterSpec} constants of Tink's {@code internal.EllipticCurvesUtil} (1.24.0, read with
+   * javap), which {@code EllipticCurves.getNistP256Params()} returns, so they describe an EC key the
+   * same way. Resolved to the field, so that only Tink's own class matches; compared ({@code ==},
+   * {@code equals}, {@code isSameEcParameterSpec}), a spec already chosen is only tested.
+   */
+  private static Optional<Request> tinkCurveParams(TreePath path, Tree site, Name owner, Name field,
+      RuleContext ctx) {
+    if (!owner.contentEquals("EllipticCurvesUtil") || !isOneOf(field, TINK_CURVE_PARAMS)
+        || !(ctx.trees().getElement(path) instanceof VariableElement variable
+            && variable.getEnclosingElement() instanceof TypeElement type && inTink(type))
+        || comparesSpec(path)) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "EC")
+        .map(found -> new Request(site, RequestType.PARAMETER_SPEC, List.of(new Named("EC", found))));
+  }
+
+  /**
+   * Whether the curve parameters at {@code path} are compared rather than used: {@code ==},
+   * {@code equals}, {@code contains} or Tink's spec comparisons, also through the spec's curve
+   * ({@code s.getCurve().equals(NIST_P256_PARAMS.getCurve())}).
+   */
+  private static boolean comparesSpec(TreePath path) {
+    TreePath at = path;
+    // Past a getter of the spec to the value it yields: NIST_P256_PARAMS.getCurve().
+    while (true) {
+      @Nullable TreePath select = at.getParentPath();
+      @Nullable TreePath call = select == null ? null : select.getParentPath();
+      if (select == null || call == null || !(select.getLeaf() instanceof MemberSelectTree member)
+          || !isOneOf(member.getIdentifier(), SPEC_GETTERS) || !(call.getLeaf() instanceof MethodInvocationTree)) {
+        return isRead(at, SPEC_RECEIVER_COMPARISONS, SPEC_COMPARISONS);
+      }
+      at = call;
+    }
+  }
+
+  /** Whether {@code path} is the name an import declaration imports. */
+  private static boolean inImport(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null && parent.getLeaf() instanceof ImportTree;
+  }
+
+  /** Whether {@code path} is a {@code case} label, which compares a constant rather than choosing it. */
+  private static boolean isCaseLabel(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null
+        && (parent.getLeaf() instanceof ConstantCaseLabelTree || parent.getLeaf() instanceof CaseTree);
+  }
+
+  /** Whether {@code path} lies in {@code owner} or a type that extends or implements it. */
+  private static boolean withinType(TreePath path, TypeElement owner, RuleContext ctx) {
+    var ownerType = ctx.types().erasure(owner.asType());
+    for (TreePath at = path; at != null; at = at.getParentPath()) {
+      if (at.getLeaf() instanceof ClassTree && ctx.trees().getElement(at) instanceof TypeElement type
+          && ctx.types().isSubtype(ctx.types().erasure(type.asType()), ownerType)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1164,7 +1294,21 @@ final class PqcSites {
    * {@code kex.remove(BuiltinDHFactories.dhg1)}, {@code BuiltinDHFactories.dhg1.getName()}.
    */
   private static boolean readsConstant(TreePath path) {
-    TreePath parentPath = path.getParentPath();
+    return isRead(path, SSHD_QUERIES, SSHD_REMOVALS);
+  }
+
+  /**
+   * Whether the expression at {@code path}, past any parentheses, is compared ({@code ==}, {@code !=},
+   * a {@code case} label), the receiver of one of {@code receiverMethods}, or an argument of one of
+   * {@code argumentMethods}: a value tested or read rather than chosen.
+   */
+  private static boolean isRead(TreePath path, List<String> receiverMethods, List<String> argumentMethods) {
+    TreePath at = path;
+    TreePath parentPath = at.getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
+      at = parentPath;
+      parentPath = at.getParentPath();
+    }
     if (parentPath == null) {
       return false;
     }
@@ -1174,10 +1318,10 @@ final class PqcSites {
       return true;
     }
     if (parent instanceof MemberSelectTree receiver) {
-      return isOneOf(receiver.getIdentifier(), SSHD_QUERIES);
+      return isOneOf(receiver.getIdentifier(), receiverMethods);
     }
-    return parent instanceof MethodInvocationTree call && call.getArguments().contains(path.getLeaf())
-        && isOneOfNullable(methodName(call), SSHD_REMOVALS);
+    return parent instanceof MethodInvocationTree call && call.getArguments().contains(at.getLeaf())
+        && isOneOfNullable(methodName(call), argumentMethods);
   }
 
   private static @Nullable Name methodName(MethodInvocationTree call) {
@@ -1681,12 +1825,58 @@ final class PqcSites {
       helper = outer.getSimpleName() + "." + helper;
     }
     Map.@Nullable Entry<RequestType, String> jca = TINK_KEY_HELPERS.get(helper);
-    if (jca == null) {
+    if (jca == null || jca.getKey() == RequestType.PARAMETER_SPEC && comparesSpec(path)) {
       return Optional.empty();
     }
     String name = jca.getValue();
-    return PqcCatalog.classify(jca.getKey(), name)
+    // A curve's parameters describe a key like new ECParameterSpec; the catalog lists EC parameters
+    // under AlgorithmParameters.
+    RequestType lookup = jca.getKey() == RequestType.PARAMETER_SPEC ? RequestType.ALGORITHM_PARAMETERS : jca.getKey();
+    return PqcCatalog.classify(lookup, name)
         .map(found -> new Request(call, jca.getKey(), List.of(new Named(name, found))));
+  }
+
+  /**
+   * {@code PemKeyType.ECDSA_P256_SHA256.readKey(reader)}, the constant qualified or statically imported
+   * and resolved to one of Tink's {@code PemKeyType} enums: the key factory request {@code readKey}
+   * makes; and {@code builder.addPem(pem, PemKeyType.ECDSA_P256_SHA256)} on Tink's
+   * {@code SignaturePemKeysetReader.Builder}: the signature the verification key it builds checks. A
+   * {@code PemKeyType} variable names no constant and is not matched.
+   */
+  private static Optional<Request> matchTinkPemKey(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    if (!(call.getMethodSelect() instanceof MemberSelectTree select)) {
+      return Optional.empty();
+    }
+    TreePath selectPath = new TreePath(path, select);
+    @Nullable String constant;
+    RequestType type;
+    List<Map.Entry<String, String>> names;
+    if (select.getIdentifier().contentEquals("readKey")) {
+      constant = tinkPemConstant(new TreePath(selectPath, select.getExpression()), ctx);
+      type = RequestType.KEY_FACTORY;
+      names = TINK_PEM_KEY_FACTORIES;
+    } else if (select.getIdentifier().contentEquals("addPem") && call.getArguments().size() == 2) {
+      constant = tinkPemConstant(new TreePath(path, call.getArguments().get(1)), ctx);
+      type = RequestType.SIGNATURE;
+      names = TINK_PEM_SIGNATURES;
+    } else {
+      return Optional.empty();
+    }
+    if (constant == null) {
+      return Optional.empty();
+    }
+    String field = constant;
+    return names.stream().filter(name -> field.startsWith(name.getKey())).findFirst()
+        .flatMap(name -> PqcCatalog.classify(type, name.getValue())
+            .map(found -> new Request(call, type, List.of(new Named(name.getValue(), found)))));
+  }
+
+  /** The name of the constant {@code expression} reads, when it is a field of a Tink {@code PemKeyType}. */
+  private static @Nullable String tinkPemConstant(TreePath expression, RuleContext ctx) {
+    return ctx.trees().getElement(expression) instanceof VariableElement constant
+        && constant.getEnclosingElement() instanceof TypeElement owner
+        && owner.getSimpleName().contentEquals("PemKeyType") && inTink(owner)
+        ? constant.getSimpleName().toString() : null;
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
@@ -1767,12 +1957,21 @@ final class PqcSites {
   }
 
   private static Optional<Request> matchConstant(TreePath path, MemberSelectTree select, RuleContext ctx) {
+    if (inImport(path)) {
+      // import static com.nimbusds.jose.JWSAlgorithm.ES256: the import names the constant, the use
+      // chooses it, and javac attaches no symbol to the import for the other matchers to resolve.
+      return Optional.empty();
+    }
     Optional<Request> jose = matchJoseConstant(select);
     if (jose.isPresent()) {
       return jose;
     }
     @Nullable Name ownerName = simpleNameOf(select.getExpression());
     if (ownerName != null) {
+      Optional<Request> curve = tinkCurveParams(path, select, ownerName, select.getIdentifier(), ctx);
+      if (curve.isPresent()) {
+        return curve;
+      }
       Optional<Request> tink = matchTinkConstant(path, select, ownerName, ctx);
       if (tink.isPresent()) {
         return tink;
@@ -1792,8 +1991,13 @@ final class PqcSites {
         || !owner.getQualifiedName().contentEquals(NAMED_PARAMETER_SPEC)) {
       return Optional.empty();
     }
+    return namedSpecConstant(select, field);
+  }
+
+  /** {@code NamedParameterSpec.X25519} at {@code site}, qualified or statically imported. */
+  private static Optional<Request> namedSpecConstant(Tree site, String field) {
     return PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, field)
-        .map(c -> new Request(select, RequestType.PARAMETER_SPEC, List.of(new Named(
+        .map(c -> new Request(site, RequestType.PARAMETER_SPEC, List.of(new Named(
             c instanceof Vulnerable v ? v.canonicalName() : field, c))));
   }
 
@@ -1823,11 +2027,15 @@ final class PqcSites {
     if (!isOneOf(owner, JOSE_TYPES)) {
       return Optional.empty();
     }
-    String constant = select.getIdentifier().toString();
+    return joseConstant(select, select.getIdentifier().toString());
+  }
+
+  /** A JOSE algorithm constant at {@code site}, qualified or statically imported. */
+  private static Optional<Request> joseConstant(Tree site, String constant) {
     return PqcCatalog.classify(RequestType.JOSE_SIGNATURE, constant)
-        .map(c -> new Request(select, RequestType.JOSE_SIGNATURE, List.of(new Named(constant, c))))
+        .map(c -> new Request(site, RequestType.JOSE_SIGNATURE, List.of(new Named(constant, c))))
         .or(() -> PqcCatalog.classify(RequestType.JOSE_KEY_MANAGEMENT, constant)
-            .map(c -> new Request(select, RequestType.JOSE_KEY_MANAGEMENT,
+            .map(c -> new Request(site, RequestType.JOSE_KEY_MANAGEMENT,
                 List.of(new Named(constant, c)))));
   }
 
@@ -1873,17 +2081,34 @@ final class PqcSites {
    * The JCA factory a {@code getInstance} receiver stands for when it is Google Tink's
    * {@code EngineFactory<W, T>} (1.24.0, read with javap): {@code getInstance(name)} passes the name to
    * {@code T.getInstance} through Tink's provider list, so {@code EngineFactory.KEY_AGREEMENT}, a local
-   * or parameter of that type, or a new factory is the JCA factory {@code T} names. {@code Mac} and
-   * {@code MessageDigest} are not in {@link #FACTORIES}, so they stay silent.
+   * or parameter of that type, or a new factory is the JCA factory {@code T} names. The same holds for
+   * the {@code EngineWrapper<T>} it builds on and its classes ({@code new EngineWrapper.TKeyAgreement()
+   * .getInstance("ECDH", provider)} is {@code KeyAgreement.getInstance("ECDH", provider)}). The static
+   * type decides: a raw or wildcard receiver, a class of the project's own that implements or extends
+   * them, and a type variable stay silent. {@code Mac} and {@code MessageDigest} are not in
+   * {@link #FACTORIES}, so they stay silent.
    */
   private static @Nullable RequestType tinkEngineFactory(TreePath receiver, RuleContext ctx) {
-    return ctx.typeOf(receiver) instanceof DeclaredType declared
-        && declared.asElement() instanceof TypeElement owner
-        && owner.getSimpleName().contentEquals("EngineFactory") && inTink(owner)
-        && declared.getTypeArguments().size() == 2
-        && declared.getTypeArguments().get(1) instanceof DeclaredType engine
-        && engine.asElement() instanceof TypeElement engineType
-        ? FACTORIES.get(engineType.getQualifiedName().toString())
+    if (!(ctx.typeOf(receiver) instanceof DeclaredType declared
+        && declared.asElement() instanceof TypeElement owner && inTink(owner))) {
+      return null;
+    }
+    @Nullable TypeMirror engine = null;
+    if (owner.getSimpleName().contentEquals("EngineFactory") && declared.getTypeArguments().size() == 2) {
+      engine = declared.getTypeArguments().get(1);
+    } else if (owner.getSimpleName().contentEquals("EngineWrapper") && declared.getTypeArguments().size() == 1) {
+      engine = declared.getTypeArguments().get(0);
+    } else {
+      // A wrapper class: EngineWrapper.TKeyAgreement implements EngineWrapper<KeyAgreement>.
+      for (TypeMirror implemented : owner.getInterfaces()) {
+        if (implemented instanceof DeclaredType wrapper && wrapper.asElement() instanceof TypeElement type
+            && type.getSimpleName().contentEquals("EngineWrapper") && wrapper.getTypeArguments().size() == 1) {
+          engine = wrapper.getTypeArguments().get(0);
+        }
+      }
+    }
+    return engine instanceof DeclaredType engineType && engineType.asElement() instanceof TypeElement engineElement
+        ? FACTORIES.get(engineElement.getQualifiedName().toString())
         : null;
   }
 

@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test;
 /**
  * Google Tink 1.24.0's {@code EngineFactory} wraps the JCA factories (#150), read with javap:
  * {@code EngineFactory.KEY_AGREEMENT.getInstance("ECDH")} is {@code KeyAgreement.getInstance("ECDH")}
- * through Tink's provider list, so each asymmetric one is reported as its JCA factory is. The
- * stand-in carries Tink's package, which the matcher requires.
+ * through Tink's provider list, so each asymmetric one is reported as its JCA factory is; so is an
+ * {@code EngineWrapper<T>} it builds on, {@code new EngineWrapper.TKeyAgreement().getInstance("ECDH",
+ * provider)}. The stand-in carries Tink's package, which the matcher requires.
  */
 class PqcTinkEngineFactoryTest {
 
@@ -34,6 +35,29 @@ class PqcTinkEngineFactoryTest {
               new EngineFactory<>();
           static final EngineFactory<Object, java.security.KeyFactory> KEY_FACTORY = new EngineFactory<>();
           T getInstance(String algorithm) { return null; }
+        }
+        interface EngineWrapper<T> {
+          T getInstance(String algorithm, java.security.Provider provider);
+          class TKeyAgreement implements EngineWrapper<javax.crypto.KeyAgreement> {
+            public javax.crypto.KeyAgreement getInstance(String algorithm, java.security.Provider provider) {
+              return null;
+            }
+          }
+          class TSignature implements EngineWrapper<java.security.Signature> {
+            public java.security.Signature getInstance(String algorithm, java.security.Provider provider) {
+              return null;
+            }
+          }
+          class TKeyPairGenerator implements EngineWrapper<java.security.KeyPairGenerator> {
+            public java.security.KeyPairGenerator getInstance(String algorithm, java.security.Provider provider) {
+              return null;
+            }
+          }
+          class TMac implements EngineWrapper<javax.crypto.Mac> {
+            public javax.crypto.Mac getInstance(String algorithm, java.security.Provider provider) {
+              return null;
+            }
+          }
         }
         static final class Other {
           static final Other KEY_AGREEMENT = new Other();
@@ -58,6 +82,24 @@ class PqcTinkEngineFactoryTest {
           cipher.getInstance("RSA/ECB/PKCS1Padding"); // kex
           parameter.getInstance("SHA256withRSA"); // sig
           new EngineFactory<Object, javax.crypto.KeyAgreement>().getInstance("DH"); // kex
+        }
+        void wrappers(java.security.Provider provider, EngineWrapper<java.security.KeyFactory> held,
+            EngineWrapper.TSignature signatures) throws Exception {
+          new EngineWrapper.TKeyAgreement().getInstance("ECDH", provider); // kex
+          signatures.getInstance("SHA256withRSA", provider); // sig
+          held.getInstance("EC", provider); // key
+          new EngineWrapper.TMac().getInstance("HmacSHA256", provider);
+          held.getInstance("ML-DSA-65", provider);
+        }
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        void rawReceivers(EngineWrapper rawWrapper, EngineFactory rawFactory, java.security.Provider provider)
+            throws Exception {
+          rawWrapper.getInstance("ECDH", provider);
+          rawFactory.getInstance("ECDH");
+        }
+        void wrapperHybrid(java.security.Provider provider) throws Exception {
+          new EngineWrapper.TKeyAgreement().getInstance("X25519", provider);
+          new EngineWrapper.TKeyPairGenerator().getInstance("ML-KEM-768", provider);
         }
         void hybridWithJcaMlKem() throws Exception {
           EngineFactory.KEY_AGREEMENT.getInstance("ECDH");
