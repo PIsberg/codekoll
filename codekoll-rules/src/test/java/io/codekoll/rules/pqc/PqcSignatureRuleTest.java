@@ -274,4 +274,134 @@ class PqcSignatureRuleTest {
     assertTrue(bouncyCastle.equals(java.util.List.of(PqcGuidance.signature(RequestType.SIGNER_CLASS,
         java.util.List.of("ECDSASigner"), true))), bouncyCastle::toString);
   }
+  /**
+   * Google Tink (1.24.0) chooses its algorithm by parameters class or predefined constant, never by
+   * a JCA name (#150). Matched only when the owner type is in com.google.crypto.tink, so these
+   * stand-ins carry that package; the classical names of CompositeMlDsaParameters, the ML-DSA and
+   * SLH-DSA hybrid, stay silent.
+   */
+  @Test
+  void flagsTinkSignatureParametersAndConstants() {
+    RuleTestHarness.assertFixture(rule, "com.google.crypto.tink.signature.T1", """
+        package com.google.crypto.tink.signature;
+        class T1 {
+          static class EcdsaParameters { static Object builder() { return null; } }
+          static class Ed25519Parameters { static Object create() { return null; } }
+          static class RsaSsaPkcs1Parameters { static Object builder() { return null; } }
+          static class RsaSsaPssParameters { static Object builder() { return null; } }
+          static class MlDsaParameters { static Object create() { return null; } }
+          static class CompositeMlDsaParameters {
+            static Object builder() { return null; }
+            static class ClassicalAlgorithm { static final Object ECDSA_P256 = null; }
+          }
+          static class PredefinedSignatureParameters {
+            static final Object ECDSA_P256 = null;
+            static final Object RSA_SSA_PSS_3072_SHA256_SHA256_32_F4 = null;
+            static final Object ML_DSA_65 = null;
+            static final Object SLH_DSA_SHA2_128S = null;
+          }
+          static class SignatureKeyTemplates { static final Object ED25519WithRawOutput = null; }
+          void m() {
+            EcdsaParameters.builder(); // :: CK-PQC-SIGNATURE
+            Ed25519Parameters.create(); // :: CK-PQC-SIGNATURE
+            RsaSsaPkcs1Parameters.builder(); // :: CK-PQC-SIGNATURE
+            RsaSsaPssParameters.builder(); // :: CK-PQC-SIGNATURE
+            Object a = PredefinedSignatureParameters.ECDSA_P256; // :: CK-PQC-SIGNATURE
+            Object b = PredefinedSignatureParameters.RSA_SSA_PSS_3072_SHA256_SHA256_32_F4; // :: CK-PQC-SIGNATURE
+            Object c = SignatureKeyTemplates.ED25519WithRawOutput; // :: CK-PQC-SIGNATURE
+            MlDsaParameters.create();
+            CompositeMlDsaParameters.builder();
+            Object d = CompositeMlDsaParameters.ClassicalAlgorithm.ECDSA_P256;
+            Object e = PredefinedSignatureParameters.ML_DSA_65;
+            Object f = PredefinedSignatureParameters.SLH_DSA_SHA2_128S;
+          }
+        }
+        """);
+    var messages = RuleTestHarness.run(rule, "com.google.crypto.tink.jwt.T2", """
+        package com.google.crypto.tink.jwt;
+        class T2 {
+          static class JwtEcdsaParameters { static Object builder() { return null; } }
+          static class JwtMlDsaParameters { static Object create() { return null; } }
+          void m() {
+            JwtEcdsaParameters.builder();
+            JwtMlDsaParameters.create();
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(messages.equals(java.util.List.of(PqcGuidance.signature(RequestType.TINK_JWT_SIGNATURE,
+        java.util.List.of("JwtEcdsaParameters"), true))), messages::toString);
+    assertTrue(messages.get(0).contains("JwtMlDsaParameters"), messages.get(0));
+    String signature = PqcGuidance.signature(RequestType.TINK_SIGNATURE,
+        java.util.List.of("EcdsaParameters"), true);
+    assertTrue(signature.contains("PredefinedSignatureParameters.ML_DSA_65")
+        && signature.contains("CompositeMlDsaParameters"), signature);
+  }
+
+  /** The same names outside Tink's package are somebody else's classes. */
+  @Test
+  void ignoresTinkNamesOutsideTinksPackage() {
+    RuleTestHarness.assertFixture(rule, "com.example.crypto.T3", """
+        package com.example.crypto;
+        class T3 {
+          static class EcdsaParameters { static Object builder() { return null; } }
+          static class PredefinedSignatureParameters { static final Object ECDSA_P256 = null; }
+          void m() {
+            EcdsaParameters.builder();
+            Object a = PredefinedSignatureParameters.ECDSA_P256;
+          }
+        }
+        """);
+  }
+  /**
+   * The other Tink spellings of a classical choice: a key manager's template method, a
+   * SignatureKeyTemplates factory, a qualified owner, a factory with arguments, and a builder chain
+   * (one finding, at the factory). A statically imported constant used bare is not matched: the
+   * site is an identifier, and the pack follows only qualified constants (a known false negative).
+   */
+  @Test
+  void flagsTinkTemplatesAndFactoriesOnce() {
+    RuleTestHarness.assertFixture(rule, "com.google.crypto.tink.signature.T6", """
+        package com.google.crypto.tink.signature;
+        import static com.google.crypto.tink.signature.T6.PredefinedSignatureParameters.ECDSA_P384;
+        class T6 {
+          static class Builder {
+            Builder setCurveType(Object curve) { return this; }
+            Object build() { return null; }
+          }
+          static class EcdsaParameters { static Builder builder() { return new Builder(); } }
+          static class Ed25519Parameters { static Object create(Object variant) { return null; } }
+          static class EcdsaSignKeyManager { static Object ecdsaP256Template() { return null; } }
+          static class Ed25519PrivateKeyManager { static Object rawEd25519Template() { return null; } }
+          static class RsaSsaPssSignKeyManager { static Object rsa3072PssSha256F4Template() { return null; } }
+          static class SignatureKeyTemplates {
+            static Object createEcdsaKeyTemplate(Object hash, Object curve) { return null; }
+          }
+          static class PredefinedSignatureParameters { static final Object ECDSA_P384 = null; }
+          void m() {
+            EcdsaParameters.builder().setCurveType(null).build(); // :: CK-PQC-SIGNATURE
+            T6.EcdsaParameters.builder(); // :: CK-PQC-SIGNATURE
+            Ed25519Parameters.create(null); // :: CK-PQC-SIGNATURE
+            EcdsaSignKeyManager.ecdsaP256Template(); // :: CK-PQC-SIGNATURE
+            Ed25519PrivateKeyManager.rawEd25519Template(); // :: CK-PQC-SIGNATURE
+            RsaSsaPssSignKeyManager.rsa3072PssSha256F4Template(); // :: CK-PQC-SIGNATURE
+            SignatureKeyTemplates.createEcdsaKeyTemplate(null, null); // :: CK-PQC-SIGNATURE
+            Object bare = ECDSA_P384;
+          }
+        }
+        """);
+    RuleTestHarness.assertFixture(rule, "com.google.crypto.tink.jwt.T7", """
+        package com.google.crypto.tink.jwt;
+        class T7 {
+          static class JwtRsaSsaPkcs1Parameters { static Object builder() { return null; } }
+          static class JwtRsaSsaPssParameters { static Object builder() { return null; } }
+          void m() {
+            JwtRsaSsaPkcs1Parameters.builder(); // :: CK-PQC-SIGNATURE
+            JwtRsaSsaPssParameters.builder(); // :: CK-PQC-SIGNATURE
+          }
+        }
+        """);
+    String advice = PqcGuidance.signature(RequestType.TINK_SIGNATURE, java.util.List.of("ecdsaP256Template"),
+        true);
+    assertTrue(advice.contains("Conscrypt") && advice.contains("SignatureConfig2026"), advice);
+  }
 }

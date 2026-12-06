@@ -38,7 +38,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Recognises places where code selects an algorithm: JCA/JCE factory calls, parameter
  * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
- * signature methods, JOSE constants and library classes that name their algorithm. Only names that
+ * signature methods, JOSE constants, library classes that name their algorithm, and Google Tink's
+ * parameters classes, key managers and constants (matched only when their owner type resolves into
+ * Tink's package). Only names that
  * are compile-time constants, or effectively final locals initialised with one, are considered; a
  * name computed at runtime is not guessed at.
  */
@@ -191,6 +193,31 @@ final class PqcSites {
   /** Library signers; an engine passed to one of their constructors signs, it does not encrypt. */
   private static final Set<RequestType> SIGNER_TYPES =
       EnumSet.of(RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS);
+
+  /**
+   * Google Tink: its parameters classes and constants are matched only when the owner type is in
+   * this package. A file that does not compile is never analyzed, so in analyzed code the type
+   * always resolves; the package check costs nothing and excludes a project's own class of the
+   * same name.
+   */
+  private static final String TINK_PACKAGE = "com.google.crypto.tink.";
+  private static final List<String> TINK_FACTORIES = List.of("builder", "create");
+  /** Classes whose builder() or create() picks the algorithm the class is named for. */
+  private static final List<String> TINK_PARAMETER_CLASSES = List.of("EcdsaParameters",
+      "Ed25519Parameters", "RsaSsaPkcs1Parameters", "RsaSsaPssParameters", "JwtEcdsaParameters",
+      "JwtRsaSsaPkcs1Parameters", "JwtRsaSsaPssParameters", "EciesParameters", "MlDsaParameters",
+      "CompositeMlDsaParameters", "JwtMlDsaParameters");
+  /** Key managers whose *Template() methods return a template of the manager's algorithm. */
+  private static final List<String> TINK_KEY_MANAGERS = List.of("EcdsaSignKeyManager",
+      "Ed25519PrivateKeyManager", "RsaSsaPkcs1SignKeyManager", "RsaSsaPssSignKeyManager",
+      "EciesAeadHkdfPrivateKeyManager");
+  /** Classes whose create*KeyTemplate factories are listed by method name. */
+  private static final List<String> TINK_TEMPLATE_CLASSES =
+      List.of("SignatureKeyTemplates", "HybridKeyTemplates");
+  private static final List<String> TINK_CONSTANT_OWNERS = List.of("PredefinedSignatureParameters",
+      "SignatureKeyTemplates", "PredefinedHybridParameters", "HybridKeyTemplates", "KemId");
+  private static final List<RequestType> TINK_TYPES = List.of(RequestType.TINK_SIGNATURE,
+      RequestType.TINK_JWT_SIGNATURE, RequestType.TINK_HYBRID);
 
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
@@ -395,6 +422,12 @@ final class PqcSites {
   }
 
   private static Optional<Request> matchCall(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    if (call.getMethodSelect() instanceof MemberSelectTree factory) {
+      Optional<Request> tink = matchTinkCall(path, call, factory, ctx);
+      if (tink.isPresent()) {
+        return tink;
+      }
+    }
     if (!(call.getMethodSelect() instanceof MemberSelectTree select) || call.getArguments().isEmpty()
         || !isOneOf(select.getIdentifier(), SITE_METHODS)) {
       return Optional.empty();
@@ -543,10 +576,75 @@ final class PqcSites {
             List.of(new Named(family.canonicalName(), family))));
   }
 
+  /**
+   * {@code EcdsaParameters.builder()}, {@code EcdsaSignKeyManager.ecdsaP256Template()},
+   * {@code SignatureKeyTemplates.createEcdsaKeyTemplate(...)}. Names are compared before anything is
+   * allocated or resolved: almost every call in a codebase fails the first check.
+   */
+  private static Optional<Request> matchTinkCall(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    @Nullable Name owner = simpleNameOf(select.getExpression());
+    if (owner == null) {
+      return Optional.empty();
+    }
+    Name method = select.getIdentifier();
+    Optional<Request> request;
+    if (isOneOf(owner, TINK_PARAMETER_CLASSES) && isOneOf(method, TINK_FACTORIES)) {
+      request = tinkRequest(call, owner.toString(), owner.toString());
+    } else if (isOneOf(owner, TINK_KEY_MANAGERS) && method.toString().endsWith("Template")) {
+      // Listed by manager, reported by the template it returns: ecdsaP256Template.
+      request = tinkRequest(call, owner.toString(), method.toString());
+    } else if (isOneOf(owner, TINK_TEMPLATE_CLASSES)) {
+      request = tinkRequest(call, method.toString(), method.toString());
+    } else {
+      return Optional.empty();
+    }
+    return request.isPresent() && ctx.trees().getElement(new TreePath(path, select.getExpression()))
+            instanceof TypeElement type && inTink(type)
+        ? request
+        : Optional.empty();
+  }
+
+  /** {@code PredefinedSignatureParameters.ECDSA_P256}, {@code HpkeParameters.KemId.X_WING}. */
+  private static Optional<Request> matchTinkConstant(TreePath path, MemberSelectTree select,
+      Name owner, RuleContext ctx) {
+    if (!isOneOf(owner, TINK_CONSTANT_OWNERS)) {
+      return Optional.empty();
+    }
+    String constant = select.getIdentifier().toString();
+    Optional<Request> request = tinkRequest(select, constant, constant);
+    return request.isPresent() && ctx.trees().getElement(path) instanceof VariableElement field
+            && field.getEnclosingElement() instanceof TypeElement type && inTink(type)
+        ? request
+        : Optional.empty();
+  }
+
+  /** The request for the catalog entry of {@code lookup}, reported under the name {@code written}. */
+  private static Optional<Request> tinkRequest(Tree tree, String lookup, String written) {
+    for (RequestType type : TINK_TYPES) {
+      Optional<Classification> classification = PqcCatalog.classify(type, lookup);
+      if (classification.isPresent()) {
+        return Optional.of(new Request(tree, type, List.of(new Named(written, classification.get()))));
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static boolean inTink(TypeElement type) {
+    return type.getQualifiedName().toString().startsWith(TINK_PACKAGE);
+  }
+
   private static Optional<Request> matchConstant(TreePath path, MemberSelectTree select, RuleContext ctx) {
     Optional<Request> jose = matchJoseConstant(select);
     if (jose.isPresent()) {
       return jose;
+    }
+    @Nullable Name ownerName = simpleNameOf(select.getExpression());
+    if (ownerName != null) {
+      Optional<Request> tink = matchTinkConstant(path, select, ownerName, ctx);
+      if (tink.isPresent()) {
+        return tink;
+      }
     }
     if (!isOneOf(select.getIdentifier(), NAMED_SPEC_FIELDS)) {
       return Optional.empty();

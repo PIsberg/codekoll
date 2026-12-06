@@ -39,5 +39,17 @@ enum RequestType {
   /** A library class that generates keys, for example Bouncy Castle's {@code RSAKeyPairGenerator}. */
   KEY_PAIR_CLASS,
   /** A cast or type test to an algorithm-specific key interface, for example {@code RSAPublicKey}. */
-  KEY_TYPE
+  KEY_TYPE,
+  /**
+   * A Google Tink signature parameters class or constant, for example {@code EcdsaParameters} or
+   * {@code PredefinedSignatureParameters.ECDSA_P256}.
+   */
+  TINK_SIGNATURE,
+  /** A Google Tink JWT signature parameters class, for example {@code JwtEcdsaParameters}. */
+  TINK_JWT_SIGNATURE,
+  /**
+   * A Google Tink hybrid encryption parameters class or constant, for example
+   * {@code EciesParameters} or {@code HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256}.
+   */
+  TINK_HYBRID
 }

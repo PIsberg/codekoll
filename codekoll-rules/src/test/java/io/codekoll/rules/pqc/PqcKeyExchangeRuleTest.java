@@ -718,6 +718,85 @@ class PqcKeyExchangeRuleTest {
         """);
   }
 
+  /**
+   * Tink hybrid encryption (1.24.0): ECIES and the classical HPKE KEMs are reported; X-Wing, Tink's
+   * ML-KEM-768 and X25519 hybrid KEM, is not. X-Wing configures Tink's own HPKE, so it does not make a
+   * JCA key agreement in the same method hybrid, and a JCA ML-KEM request does not make Tink's ECIES
+   * hybrid either (#150). X_WING is a field access, which the hybrid check does not look at; the
+   * fixture guards that should it ever start to.
+   */
+  @Test
+  void flagsTinkHybridEncryptionWithAClassicalKem() {
+    RuleTestHarness.assertFixture(rule, "com.google.crypto.tink.hybrid.T4", """
+        package com.google.crypto.tink.hybrid;
+        import javax.crypto.KeyAgreement;
+        class T4 {
+          static class EciesParameters { static Object builder() { return null; } }
+          static class HpkeParameters {
+            static Object builder() { return null; }
+            static class KemId {
+              static final Object DHKEM_P256_HKDF_SHA256 = null;
+              static final Object DHKEM_X25519_HKDF_SHA256 = null;
+              static final Object DHKEM_P384_HKDF_SHA384 = null;
+              static final Object DHKEM_P521_HKDF_SHA512 = null;
+              static final Object X_WING = null;
+            }
+          }
+          static class PredefinedHybridParameters {
+            static final Object ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM = null;
+            static final Object HPKE_X25519_HKDF_SHA256_AES_128_GCM = null;
+            static final Object HPKE_P256_HKDF_SHA256_AES_128_GCM = null;
+            static final Object HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305 = null;
+          }
+          static class HybridKeyTemplates {
+            static final Object ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256 = null;
+            static Object createEciesAeadHkdfKeyTemplate(Object curve) { return null; }
+          }
+          void m() {
+            EciesParameters.builder(); // :: CK-PQC-KEY-EXCHANGE
+            Object a = HpkeParameters.KemId.DHKEM_P256_HKDF_SHA256; // :: CK-PQC-KEY-EXCHANGE
+            Object b = HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256; // :: CK-PQC-KEY-EXCHANGE
+            Object c = PredefinedHybridParameters.ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM; // :: CK-PQC-KEY-EXCHANGE
+            Object d = PredefinedHybridParameters.HPKE_X25519_HKDF_SHA256_AES_128_GCM; // :: CK-PQC-KEY-EXCHANGE
+            Object e = HybridKeyTemplates.ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256; // :: CK-PQC-KEY-EXCHANGE
+            HpkeParameters.builder();
+            Object f = PredefinedHybridParameters.HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305;
+          }
+          static class EciesAeadHkdfPrivateKeyManager {
+            static Object eciesP256HkdfHmacSha256Aes128GcmTemplate() { return null; }
+          }
+          void more() throws Exception {
+            Object a = HpkeParameters.KemId.DHKEM_P384_HKDF_SHA384; // :: CK-PQC-KEY-EXCHANGE
+            Object b = HpkeParameters.KemId.DHKEM_P521_HKDF_SHA512; // :: CK-PQC-KEY-EXCHANGE
+            Object c = PredefinedHybridParameters.HPKE_P256_HKDF_SHA256_AES_128_GCM; // :: CK-PQC-KEY-EXCHANGE
+            EciesAeadHkdfPrivateKeyManager.eciesP256HkdfHmacSha256Aes128GcmTemplate(); // :: CK-PQC-KEY-EXCHANGE
+            HybridKeyTemplates.createEciesAeadHkdfKeyTemplate(null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void eciesBesideJcaMlKemIsNotAHybrid() throws Exception {
+            javax.crypto.KEM.getInstance("ML-KEM");
+            EciesParameters.builder(); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void xWingIsNotAJcaHybrid() throws Exception {
+            Object kem = HpkeParameters.KemId.X_WING;
+            KeyAgreement.getInstance("X25519"); // :: CK-PQC-KEY-EXCHANGE
+          }
+        }
+        """);
+    String message = PqcGuidance.keyEstablishment(RequestType.TINK_HYBRID, Family.EC,
+        List.of("EciesParameters"), true);
+    assertTrue(message.contains("X_WING") && message.contains("HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305")
+        && message.contains("Conscrypt"), message);
+    RuleTestHarness.assertFixture(rule, "com.example.crypto.T5", """
+        package com.example.crypto;
+        class T5 {
+          static class EciesParameters { static Object builder() { return null; } }
+          void m() {
+            EciesParameters.builder();
+          }
+        }
+        """);
+  }
+
   /** RSA-KEM and ECIES-KEM are KEMs: paired with ML-KEM in one method they are the hybrid. */
   @Test
   void treatsLibraryKemClassesAsKems() {

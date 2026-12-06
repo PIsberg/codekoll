@@ -373,3 +373,30 @@ KEY_PAIR_CLASS	VULNERABLE	XDH	KEY_ESTABLISHMENT	X448KeyPairGenerator
 KEY_PAIR_CLASS	VULNERABLE	EDDSA	SIGNATURE	Ed25519KeyPairGenerator
 KEY_PAIR_CLASS	VULNERABLE	EDDSA	SIGNATURE	Ed448KeyPairGenerator
 KEY_PAIR_CLASS	VULNERABLE	EDDSA	KEY_MATERIAL	OctetKeyPairGenerator
+
+# Google Tink 1.24.0 (com.google.crypto.tink:tink, the latest release on Maven Central on
+# 2026-12-05; every name read from that jar with javap). Tink chooses an algorithm by parameters
+# class, key manager template or predefined constant, never by a JCA name. Matched only when the
+# owner type is in package com.google.crypto.tink, at: a parameters class's builder() or create()
+# (EcdsaParameters.builder()); a key manager's *Template() method (EcdsaSignKeyManager.
+# ecdsaP256Template()); a SignatureKeyTemplates or HybridKeyTemplates create*KeyTemplate factory;
+# a constant of PredefinedSignatureParameters, SignatureKeyTemplates, PredefinedHybridParameters,
+# HybridKeyTemplates or HpkeParameters.KemId. HpkeParameters itself is not listed: its KemId
+# decides. CompositeMlDsaParameters pairs ML-DSA with a classical algorithm (the recommended
+# hybrid); its ClassicalAlgorithm constants are not matched. Rows mix classes, methods and
+# constants, so the first name is not a canonical spelling; messages use the name as written.
+# Not covered yet (#150): KeyTemplates.get("ECDSA_P256") strings, statically imported constants used
+# bare, the subtle classes (new Ed25519Sign(...)) and the proto enums.
+TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363
+TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput
+TINK_SIGNATURE	VULNERABLE	RSA	SIGNATURE	RsaSsaPkcs1Parameters,RsaSsaPkcs1SignKeyManager,createRsaSsaPkcs1KeyTemplate,RSA_SSA_PKCS1_3072_SHA256_F4,RSA_SSA_PKCS1_3072_SHA256_F4_WITHOUT_PREFIX,RSA_SSA_PKCS1_4096_SHA512_F4
+TINK_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	RsaSsaPssParameters,RsaSsaPssSignKeyManager,createRsaSsaPssKeyTemplate,RSA_SSA_PSS_3072_SHA256_SHA256_32_F4,RSA_SSA_PSS_4096_SHA512_SHA512_64_F4
+TINK_SIGNATURE	POST_QUANTUM	ML_DSA	-	MlDsaParameters,CompositeMlDsaParameters,ML_DSA_65,ML_DSA_65_NO_PREFIX
+TINK_SIGNATURE	POST_QUANTUM	SLH_DSA	-	SLH_DSA_SHA2_128S,SLH_DSA_SHA2_128S_NO_PREFIX
+TINK_JWT_SIGNATURE	VULNERABLE	EC	SIGNATURE	JwtEcdsaParameters
+TINK_JWT_SIGNATURE	VULNERABLE	RSA	SIGNATURE	JwtRsaSsaPkcs1Parameters
+TINK_JWT_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	JwtRsaSsaPssParameters
+TINK_JWT_SIGNATURE	POST_QUANTUM	ML_DSA	-	JwtMlDsaParameters
+TINK_HYBRID	VULNERABLE	EC	KEY_ESTABLISHMENT	EciesParameters,EciesAeadHkdfPrivateKeyManager,createEciesAeadHkdfKeyTemplate,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM_COMPRESSED_WITHOUT_PREFIX,ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256,HPKE_P256_HKDF_SHA256_AES_128_GCM,DHKEM_P256_HKDF_SHA256,DHKEM_P384_HKDF_SHA384,DHKEM_P521_HKDF_SHA512
+TINK_HYBRID	VULNERABLE	XDH	KEY_ESTABLISHMENT	HPKE_X25519_HKDF_SHA256_AES_128_GCM,DHKEM_X25519_HKDF_SHA256
+TINK_HYBRID	POST_QUANTUM	ML_KEM	-	X_WING,HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305

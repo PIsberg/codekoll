@@ -21,7 +21,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
  * DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists that leave out TLS 1.3, JWE key
- * management, and the Bouncy Castle and Nimbus classes that do the same). Warning, not error: the
+ * management, the Bouncy Castle and Nimbus classes that do the same, and Google Tink hybrid
+ * encryption parameters). Warning, not error: the
  * migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
@@ -32,7 +33,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       RequestType.KEM, RequestType.CIPHER, RequestType.TLS_NAMED_GROUP,
       RequestType.TLS_CIPHER_SUITE, RequestType.TLS_PROTOCOL, RequestType.JOSE_KEY_MANAGEMENT,
       RequestType.CIPHER_CLASS,
-      RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS);
+      RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS,
+      RequestType.TINK_HYBRID);
 
   /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
   private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
@@ -57,7 +59,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
-        + "and Nimbus classes)";
+        + "and Nimbus classes, Tink hybrid encryption parameters)";
   }
 
   @Override
@@ -81,7 +83,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "without the group skips the name), prefer TLS 1.3 suites and keep TLSv1.3 in every "
         + "protocol list (the hybrid group is TLS 1.3 only); for RSA or ECIES "
         + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
-        + "ML-KEM algorithm once the JOSE library supports one.";
+        + "ML-KEM algorithm once the JOSE library supports one; for Tink hybrid encryption, use its X-Wing "
+        + "KEM (ML-KEM-768 with X25519).";
   }
 
   @Override
