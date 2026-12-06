@@ -420,9 +420,11 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # HybridKeyTemplates or HpkeParameters.KemId. HpkeParameters itself is not listed: its KemId
 # decides. CompositeMlDsaParameters pairs ML-DSA with a classical algorithm (the recommended
 # hybrid); its ClassicalAlgorithm constants are not matched. Rows mix classes, methods and
-# constants, so the first name is not a canonical spelling; messages use the name as written.
-# A constant statically imported and used bare is matched too, resolved to its field. Template
-# names (KeyTemplates.get("ECDSA_P256")) have their own TINK_TEMPLATE_NAME section below. Not covered
+# constants, so the first name is not a canonical spelling; messages use the name as written, except
+# that a parameter builder (EcdsaParameters.builder()) is reported under its class's name. A constant
+# statically imported and used bare is matched too, resolved to its field, and so is a static method
+# called bare (ecdsaP256Template(), builder(), get("...")), resolved to the Tink class declaring it.
+# Template names (KeyTemplates.get("ECDSA_P256")) have their own TINK_TEMPLATE_NAME section below. Not covered
 # yet (#150): the subtle classes (new Ed25519Sign(...)) and the proto enums.
 TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363
 TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput
