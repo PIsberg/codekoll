@@ -78,6 +78,12 @@ enum RequestType {
    * take it.
    */
   SSH_KEX_LIST,
+  /**
+   * An SSH signature algorithm list by wire name, as JSch's "server_host_key",
+   * "PubkeyAcceptedAlgorithms" and "ca_signature_algorithms" settings take it. Names match exactly, as
+   * JSch compares them, and entries are not trimmed.
+   */
+  SSH_SIGNATURE_LIST,
   /** A JSch user key type id, for example {@code KeyPair.RSA}. */
   JSCH_KEY_TYPE
 }

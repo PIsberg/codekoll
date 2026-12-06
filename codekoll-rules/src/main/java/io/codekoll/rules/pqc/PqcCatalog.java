@@ -138,7 +138,10 @@ final class PqcCatalog {
     return Optional.ofNullable(TABLES.classes().get(simpleName));
   }
 
-  /** Lookup keys with an explicit entry for {@code type}: upper-cased, except TLS protocol and Tink template names. */
+  /**
+   * Lookup keys with an explicit entry for {@code type}: upper-cased, except TLS protocol, Tink template
+   * and SSH signature list names.
+   */
   static Set<String> names(RequestType type) {
     return Collections.unmodifiableSet(TABLE.getOrDefault(type, Map.of()).keySet());
   }
@@ -160,8 +163,10 @@ final class PqcCatalog {
 
   private static String key(RequestType type, String name) {
     String trimmed = name.trim();
-    if (type == RequestType.TLS_PROTOCOL || type == RequestType.TINK_TEMPLATE_NAME) {
-      // The JDK matches protocol names, and Tink template names, exactly and rejects any other spelling.
+    if (type == RequestType.TLS_PROTOCOL || type == RequestType.TINK_TEMPLATE_NAME
+        || type == RequestType.SSH_SIGNATURE_LIST) {
+      // The JDK matches protocol names, Tink template names and JSch signature names exactly and
+      // rejects any other spelling.
       return trimmed;
     }
     if (type == RequestType.CIPHER) {

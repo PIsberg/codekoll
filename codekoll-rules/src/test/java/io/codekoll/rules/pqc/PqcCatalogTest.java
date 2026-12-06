@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.codekoll.rules.pqc.Classification.NotAsymmetric;
 import io.codekoll.rules.pqc.Classification.PostQuantum;
 import io.codekoll.rules.pqc.Classification.Vulnerable;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class PqcCatalogTest {
@@ -108,6 +110,38 @@ class PqcCatalogTest {
     assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX_LIST, "sntrup761x25519-sha512@openssh.com"));
     assertEquals(Role.SIGNATURE, vulnerable(RequestType.JSCH_KEY_TYPE, "ED448").role());
     assertTrue(PqcCatalog.classify(RequestType.JSCH_KEY_TYPE, "UNKNOWN").isEmpty());
+  }
+
+  /**
+   * Every signature name JSch 2.28.9 maps to a signature class and every OpenSSH certificate type it
+   * knows (read with javap) is classical; JSch compares them exactly.
+   */
+  @Test
+  void jschSignatureNamesClassifyExactly() {
+    Map<String, Family> names = new LinkedHashMap<>();
+    for (String name : List.of("ssh-rsa", "rsa-sha2-256", "rsa-sha2-512", "ssh-rsa-sha224@ssh.com",
+        "ssh-rsa-sha256@ssh.com", "ssh-rsa-sha384@ssh.com", "ssh-rsa-sha512@ssh.com", "ssh-rsa-cert-v01@openssh.com",
+        "rsa-sha2-256-cert-v01@openssh.com", "rsa-sha2-512-cert-v01@openssh.com")) {
+      names.put(name, Family.RSA);
+    }
+    names.put("ssh-dss", Family.DSA);
+    names.put("ssh-dss-cert-v01@openssh.com", Family.DSA);
+    for (String curve : List.of("nistp256", "nistp384", "nistp521")) {
+      names.put("ecdsa-sha2-" + curve, Family.EC);
+      names.put("ecdsa-sha2-" + curve + "-cert-v01@openssh.com", Family.EC);
+    }
+    for (String name : List.of("ssh-ed25519", "ssh-ed448", "ssh-ed25519-cert-v01@openssh.com",
+        "ssh-ed448-cert-v01@openssh.com")) {
+      names.put(name, Family.EDDSA);
+    }
+    assertEquals(22, names.size());
+    names.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.SSH_SIGNATURE_LIST, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    });
+    assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, "SSH-RSA").isEmpty());
+    assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, "sk-ssh-ed25519@openssh.com").isEmpty());
   }
 
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
