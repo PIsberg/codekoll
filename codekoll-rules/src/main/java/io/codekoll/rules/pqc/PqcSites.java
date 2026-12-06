@@ -266,6 +266,16 @@ final class PqcSites {
   private static final String SSHD_PARSE_SIGNATURES = "parseSignatureList";
   private static final String SSHD_CONFIGURE_SIGNATURES = "configureSignatures";
   private static final String SSHD_SIGNATURE_MANAGER = "SignatureFactoriesManager";
+  /**
+   * The SSH key types {@code KeyUtils.generateKeyPair} has a generating decoder for (read with javap
+   * from 2.20.1), folded as {@link PqcCatalog#folded} folds, since its decoder map ignores case:
+   * certificate and security key types throw there.
+   */
+  private static final Set<String> SSHD_KEY_TYPES = Set.of("SSH-RSA", "RSA-SHA2-256", "RSA-SHA2-512", "SSH-DSS",
+      "ECDSA-SHA2-NISTP256", "ECDSA-SHA2-NISTP384", "ECDSA-SHA2-NISTP521", "SSH-ED25519");
+  /** Families a host key provider's generator can sign with; DH or XDH there is no SSH key at all. */
+  private static final Set<Family> SSHD_KEY_FAMILIES = EnumSet.of(Family.RSA, Family.RSASSA_PSS, Family.DSA,
+      Family.EC, Family.EDDSA);
   /** Static methods of BuiltinDHFactories and BuiltinSignatures that pick one factory by wire name. */
   private static final List<String> SSHD_LOOKUPS = List.of("fromFactoryName", "resolveFactory");
   private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
@@ -666,6 +676,9 @@ final class PqcSites {
       }
       if (library.isEmpty()) {
         library = matchSshdLookup(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchSshdKeyGeneration(path, call, factory, ctx);
       }
       if (library.isPresent()) {
         return library;
@@ -1536,6 +1549,52 @@ final class PqcSites {
       return Optional.empty();
     }
     return classification.map(found -> new Request(call, type, List.of(new Named(name, found))));
+  }
+
+  /**
+   * {@code KeyUtils.generateKeyPair(KeyPairProvider.SSH_RSA, 3072)}, an SSH key type resolved like a
+   * signature wire name, and a host key provider's {@code setAlgorithm("RSA")}, a JCA algorithm its
+   * key pair generator is created with: SSHD host and user keys, which only sign, so the request is a
+   * signature. A provider left at its default algorithm (EC) chooses nothing in code.
+   */
+  private static Optional<Request> matchSshdKeyGeneration(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    Name method = select.getIdentifier();
+    boolean keyType = method.contentEquals("generateKeyPair") && call.getArguments().size() == 2;
+    if (!keyType && !(method.contentEquals("setAlgorithm") && call.getArguments().size() == 1)) {
+      return Optional.empty();
+    }
+    TreePath argument = new TreePath(path, call.getArguments().get(0));
+    @Nullable String name = keyType ? sshdKeyType(argument, ctx) : constantString(argument, ctx);
+    if (name == null
+        || !isSshdMethod(path, select, keyType ? "KeyUtils" : "AbstractGeneratorHostKeyProvider", ctx)) {
+      return Optional.empty();
+    }
+    String written = name;
+    Optional<Classification> classification = keyType
+        ? PqcCatalog.classify(RequestType.SSH_SIGNATURE, name)
+        : PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, name)
+            .filter(found -> found instanceof Vulnerable vulnerable && SSHD_KEY_FAMILIES.contains(vulnerable.family()));
+    return classification.map(found -> new Request(call, RequestType.SSH_SIGNATURE,
+        List.of(new Named(written, found))));
+  }
+
+  /**
+   * The key type at {@code argument} if {@code KeyUtils.generateKeyPair} generates it: a constant, or
+   * one of KeyPairProvider's ECDSA_SHA2_NISTP* fields, which SSHD assigns in a static initializer
+   * (from ECCurves) and so have no constant value.
+   */
+  private static @Nullable String sshdKeyType(TreePath argument, RuleContext ctx) {
+    @Nullable String name = constantString(argument, ctx);
+    if (name == null && (argument.getLeaf() instanceof MemberSelectTree || argument.getLeaf() instanceof IdentifierTree)
+        && ctx.trees().getElement(argument) instanceof VariableElement field
+        && field.getSimpleName().toString().startsWith("ECDSA_SHA2_NISTP")
+        && field.getEnclosingElement() instanceof TypeElement owner
+        && owner.getSimpleName().contentEquals("KeyPairProvider")
+        && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      name = "ecdsa-sha2-nistp" + field.getSimpleName().toString().substring("ECDSA_SHA2_NISTP".length());
+    }
+    return name != null && SSHD_KEY_TYPES.contains(PqcCatalog.folded(name)) ? name : null;
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
