@@ -208,7 +208,9 @@ final class PqcSites {
    * {@code ECParameterSpec}, so they are the parameter specification it is, exempt beside a generation of
    * the same family; {@code X25519.publicFromPrivate} only derives the public half of a key already
    * reported, and {@code pointDecode}/{@code pointEncode} only convert a point of a curve already chosen,
-   * so they are not listed.
+   * so they are not listed. {@code SubtleUtil.toEcdsaAlgo(hash)} and {@code toRsaSsaPkcs1Algo(hash)} build
+   * the JCA signature name ({@code SHA256withECDSA}) a later {@code getInstance} is given, where the name
+   * is no longer a constant, so the builder is the signature request.
    */
   private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.ofEntries(
       Map.entry("EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC")),
@@ -222,9 +224,30 @@ final class PqcSites {
       Map.entry("X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519")),
       Map.entry("X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519")),
       Map.entry("Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519")),
-      Map.entry("Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519")));
+      Map.entry("Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519")),
+      Map.entry("SubtleUtil.toEcdsaAlgo", Map.entry(RequestType.SIGNATURE, "ECDSA")),
+      Map.entry("SubtleUtil.toRsaSsaPkcs1Algo", Map.entry(RequestType.SIGNATURE, "RSA")));
   private static final List<String> TINK_KEY_HELPER_METHODS = TINK_KEY_HELPERS.keySet().stream()
       .map(helper -> helper.substring(helper.lastIndexOf('.') + 1)).distinct().toList();
+
+  /**
+   * Google Tink's {@code PemKeyType} constants (1.24.0, both the deprecated {@code subtle} enum and
+   * {@code com.google.crypto.tink.PemKeyType}; read with javap), by the prefix of the constant's name,
+   * with the JCA key factory {@code readKey} loads the key through: its {@code keyType}, "RSA" for every
+   * RSA constant, PSS included, and "EC". {@code ED25519.readKey} throws and the {@code ML_DSA_*} keys
+   * are post-quantum, so neither is listed.
+   */
+  private static final List<Map.Entry<String, String>> TINK_PEM_KEY_FACTORIES = List.of(
+      Map.entry("RSA_", "RSA"), Map.entry("ECDSA_", "EC"));
+
+  /**
+   * The same constants given to {@code SignaturePemKeysetReader.Builder.addPem(pem, type)}, with the
+   * signature algorithm of the Tink verification key it builds from the PEM key (the reader converts
+   * to RSASSA-PSS, RSASSA-PKCS1, ECDSA or Ed25519 parameters; {@code ML_DSA_*} to ML-DSA, not listed).
+   */
+  private static final List<Map.Entry<String, String>> TINK_PEM_SIGNATURES = List.of(
+      Map.entry("RSA_PSS_", "RSASSA-PSS"), Map.entry("RSA_SIGN_PKCS1_", "RSA"), Map.entry("ECDSA_", "ECDSA"),
+      Map.entry("ED25519", "Ed25519"));
 
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
@@ -695,6 +718,10 @@ final class PqcSites {
     Optional<Request> tinkHelper = matchTinkKeyHelper(path, call, ctx);
     if (tinkHelper.isPresent()) {
       return tinkHelper;
+    }
+    Optional<Request> tinkPem = matchTinkPemKey(path, call, ctx);
+    if (tinkPem.isPresent()) {
+      return tinkPem;
     }
     if (call.getMethodSelect() instanceof IdentifierTree bare) {
       Optional<Request> tink = matchTinkStaticCall(path, call, bare, ctx);
@@ -1700,6 +1727,49 @@ final class PqcSites {
     RequestType lookup = jca.getKey() == RequestType.PARAMETER_SPEC ? RequestType.ALGORITHM_PARAMETERS : jca.getKey();
     return PqcCatalog.classify(lookup, name)
         .map(found -> new Request(call, jca.getKey(), List.of(new Named(name, found))));
+  }
+
+  /**
+   * {@code PemKeyType.ECDSA_P256_SHA256.readKey(reader)}, the constant qualified or statically imported
+   * and resolved to one of Tink's {@code PemKeyType} enums: the key factory request {@code readKey}
+   * makes; and {@code builder.addPem(pem, PemKeyType.ECDSA_P256_SHA256)} on Tink's
+   * {@code SignaturePemKeysetReader.Builder}: the signature the verification key it builds checks. A
+   * {@code PemKeyType} variable names no constant and is not matched.
+   */
+  private static Optional<Request> matchTinkPemKey(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    if (!(call.getMethodSelect() instanceof MemberSelectTree select)) {
+      return Optional.empty();
+    }
+    TreePath selectPath = new TreePath(path, select);
+    @Nullable String constant;
+    RequestType type;
+    List<Map.Entry<String, String>> names;
+    if (select.getIdentifier().contentEquals("readKey")) {
+      constant = tinkPemConstant(new TreePath(selectPath, select.getExpression()), ctx);
+      type = RequestType.KEY_FACTORY;
+      names = TINK_PEM_KEY_FACTORIES;
+    } else if (select.getIdentifier().contentEquals("addPem") && call.getArguments().size() == 2) {
+      constant = tinkPemConstant(new TreePath(path, call.getArguments().get(1)), ctx);
+      type = RequestType.SIGNATURE;
+      names = TINK_PEM_SIGNATURES;
+    } else {
+      return Optional.empty();
+    }
+    if (constant == null) {
+      return Optional.empty();
+    }
+    String field = constant;
+    return names.stream().filter(name -> field.startsWith(name.getKey())).findFirst()
+        .flatMap(name -> PqcCatalog.classify(type, name.getValue())
+            .map(found -> new Request(call, type, List.of(new Named(name.getValue(), found)))));
+  }
+
+  /** The name of the constant {@code expression} reads, when it is a field of a Tink {@code PemKeyType}. */
+  private static @Nullable String tinkPemConstant(TreePath expression, RuleContext ctx) {
+    return ctx.trees().getElement(expression) instanceof VariableElement constant
+        && constant.getEnclosingElement() instanceof TypeElement owner
+        && owner.getSimpleName().contentEquals("PemKeyType") && inTink(owner)
+        ? constant.getSimpleName().toString() : null;
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */

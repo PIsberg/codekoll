@@ -469,9 +469,12 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # X25519.generatePrivateKey/computeSharedSecret, Ed25519Sign.KeyPair.newKeyPair/newKeyPairFromSeed) are
 # classified by the KEY_PAIR_GENERATOR, KEY_FACTORY and KEY_AGREEMENT sections under the JCA name each
 # stands for, and EllipticCurves.getNistP256Params/P384/P521/getCurveSpec by the ALGORITHM_PARAMETERS
-# EC row (PqcSites.TINK_KEY_HELPERS), not here. Not covered yet (#150): the proto enums,
-# PemKeyType.readKey, HpkeEncrypt/HpkeDecrypt.create with a classical key, and
-# EngineWrapper.T*().getInstance(name, provider). An EngineFactory<W, T> receiver (EngineFactory.KEY_AGREEMENT.getInstance("ECDH"), a local
+# EC row, and SubtleUtil.toEcdsaAlgo/toRsaSsaPkcs1Algo by the SIGNATURE section
+# (PqcSites.TINK_KEY_HELPERS), and PemKeyType.<constant>.readKey and SignaturePemKeysetReader's
+# addPem(pem, constant) by the KEY_FACTORY and SIGNATURE sections (PqcSites.TINK_PEM_KEY_FACTORIES,
+# TINK_PEM_SIGNATURES), not here. Not covered yet (#150): the proto enums,
+# HpkeEncrypt/HpkeDecrypt.create with a classical key, and EngineWrapper.T*().getInstance(name,
+# provider). An EngineFactory<W, T> receiver (EngineFactory.KEY_AGREEMENT.getInstance("ECDH"), a local
 # or a parameter) is classified as the JCA factory T names.
 TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363,EcdsaSignJce,EcdsaVerifyJce,EcdsaSigner,EcdsaVerifier
 TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput,Ed25519Sign,Ed25519Verify,Ed25519Signer,Ed25519Verifier
