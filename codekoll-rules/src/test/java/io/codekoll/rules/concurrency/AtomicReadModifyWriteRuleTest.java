@@ -144,6 +144,26 @@ class AtomicReadModifyWriteRuleTest {
         """);
   }
 
+  /**
+   * Found in the wild (#196): a call on a method result resolves to the method's
+   * ExecutableElement, whose type is not a declared type. The rule used to throw
+   * IllegalArgumentException from Types.isSubtype on such a receiver.
+   */
+  @Test
+  void doesNotCrashWhenReceiverIsAMethodResult() {
+    RuleTestHarness.assertFixture(rule, "N7", """
+        import java.lang.invoke.VarHandle;
+        class N7 {
+          static VarHandle handle() {
+            return null;
+          }
+          void m() {
+            handle().set(1);
+          }
+        }
+        """);
+  }
+
   @Test
   void allowsSetGetOnAnOrdinaryHolder() {
     RuleTestHarness.assertFixture(rule, "N6", """
