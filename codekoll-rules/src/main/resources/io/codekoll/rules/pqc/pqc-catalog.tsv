@@ -464,8 +464,9 @@ TINK_TEMPLATE_NAME	VULNERABLE	XDH	KEY_ESTABLISHMENT	DHKEM_X25519_HKDF_SHA256_HKD
 # (BuiltinDHFactories.parseDHFactoriesList("...")) is classified by the SSH_KEX_LIST section below.
 # Not covered yet (#150): KeyPairProvider.SSH_RSA and the other key type strings,
 # parseDHFactoriesList(Collection) or of a String[], a statically imported parseDHFactoriesList,
-# fromFactoryName/resolveFactory, SshConfigFileReader.configureKeyExchanges and the KexAlgorithms
-# config property. A constant statically imported and used bare is matched like a qualified one.
+# fromFactoryName/resolveFactory, a statically imported configureKeyExchanges, and the KexAlgorithms
+# config property read by SshConfigFileReader.configureKeyExchanges(manager, PropertyResolver, ...).
+# A constant statically imported and used bare is matched like a qualified one.
 SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256
 SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521
 SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448
@@ -520,7 +521,8 @@ OPENPGP	POST_QUANTUM	ML_KEM	-	MLKEM768_X25519,MLKEM1024_X448,generateMLKEM768X25
 # JSch has no post-quantum key type. Not covered yet (#150): server_host_key and
 # PubkeyAcceptedAlgorithms lists, OpenSSHConfig KexAlgorithms, lists built at run time,
 # setConfig(Hashtable) with a map built elsewhere. Apache SSHD 2.20.1 uses the same wire names in
-# BuiltinDHFactories.parseDHFactoriesList: one constant string, which SSHD splits on ',' without
+# BuiltinDHFactories.parseDHFactoriesList (and SshConfigFileReader.configureKeyExchanges(manager,
+# "...", ...), which calls it): one constant string, which SSHD splits on ',' without
 # trimming (an entry with spaces around it, or an empty one, names no factory and is skipped), or
 # one constant name per argument; names resolve ignoring case, as here.
 SSH_KEX_LIST	VULNERABLE	DH	KEY_ESTABLISHMENT	diffie-hellman-group14-sha256,diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group15-sha512,diffie-hellman-group16-sha512,diffie-hellman-group17-sha512,diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha1,diffie-hellman-group-exchange-sha256,diffie-hellman-group-exchange-sha224@ssh.com,diffie-hellman-group-exchange-sha384@ssh.com,diffie-hellman-group-exchange-sha512@ssh.com,diffie-hellman-group14-sha256@ssh.com,diffie-hellman-group14-sha224@ssh.com,diffie-hellman-group15-sha256@ssh.com,diffie-hellman-group15-sha384@ssh.com,diffie-hellman-group16-sha512@ssh.com,diffie-hellman-group16-sha384@ssh.com,diffie-hellman-group18-sha512@ssh.com

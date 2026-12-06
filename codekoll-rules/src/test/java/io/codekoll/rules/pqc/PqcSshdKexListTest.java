@@ -103,6 +103,84 @@ class PqcSshdKexListTest {
       }
       """;
 
+  /**
+   * {@code SshConfigFileReader.configureKeyExchanges(manager, "...", lenient, transformer, ignore)}
+   * parses its second argument with parseDHFactoriesList and sets the result on the manager: the same
+   * list. The overload taking a PropertyResolver, and an empty string, configure nothing here.
+   */
+  private static final String CONFIG = """
+      package org.apache.sshd.common.config;
+      import java.util.function.Function;
+      class T2 {
+        static final class SshConfigFileReader {
+          static <M> M configureKeyExchanges(M manager, String kex, boolean lenient, Function<Object, Object> xform,
+              boolean ignoreUnsupported) { return manager; }
+          static <M> M configureKeyExchanges(M manager, Object resolver, boolean lenient,
+              Function<Object, Object> xform, boolean ignoreUnsupported) { return manager; }
+        }
+        static final class Other {
+          static <M> M configureKeyExchanges(M manager, String kex, boolean lenient, Function<Object, Object> xform,
+              boolean ignoreUnsupported) { return manager; }
+        }
+        void classical(Object client) {
+          SshConfigFileReader.configureKeyExchanges(client, "ecdh-sha2-nistp256,curve25519-sha256", true, // kex
+              x -> x, true);
+        }
+        void ordered(Object client) {
+          SshConfigFileReader.configureKeyExchanges(client, "curve25519-sha256,mlkem768x25519-sha256", true, // kex
+              x -> x, true);
+        }
+        void postQuantumFirst(Object client) {
+          SshConfigFileReader.configureKeyExchanges(client, "mlkem768x25519-sha256,curve25519-sha256", true,
+              x -> x, true);
+        }
+        void empty(Object client) {
+          SshConfigFileReader.configureKeyExchanges(client, "", true, x -> x, true);
+        }
+        void fromResolver(Object client, Object resolver) {
+          SshConfigFileReader.configureKeyExchanges(client, resolver, true, x -> x, true);
+        }
+        void other(Object client) {
+          Other.configureKeyExchanges(client, "curve25519-sha256", true, x -> x, true);
+        }
+        static final String KEX = "diffie-hellman-group14-sha256";
+        void constantField(Object client) {
+          SshConfigFileReader.configureKeyExchanges(client, KEX, true, x -> x, true); // kex
+        }
+        void parameter(Object client, String kex) {
+          SshConfigFileReader.configureKeyExchanges(client, kex, true, x -> x, true);
+        }
+        void replacesTheDefaults(Client client) {
+          SshConfigFileReader.configureKeyExchanges(client, "ecdh-sha2-nistp384", true, x -> x, true); // kex
+          System.out.println(client.getKeyExchangeFactories());
+        }
+        void besidePostQuantumConstant(Object client) {
+          Object postQuantum = BuiltinDHFactories.mlkem768x25519;
+          SshConfigFileReader.configureKeyExchanges(client, "ecdh-sha2-nistp384", true, x -> x, true);
+        }
+        enum BuiltinDHFactories { mlkem768x25519 }
+        static class Client { java.util.List<Object> getKeyExchangeFactories() { return null; } }
+      }
+      """;
+
+  @Test
+  void reportsAListGivenToConfigureKeyExchanges() {
+    assertTagged("org.apache.sshd.common.config.T2", CONFIG);
+    List<String> messages = RuleTestHarness.run(new PqcKeyExchangeRule(), "org.apache.sshd.common.config.T2", CONFIG)
+        .findings().stream().map(Finding::message).toList();
+    // The call replaces the manager's list: its advice speaks to its own arguments.
+    String classical = messages.get(0);
+    assertTrue(classical.startsWith("ecdh-sha2-nistp256, curve25519-sha256 SSH key exchange")
+        && classical.contains("Apache SSHD") && classical.contains("remove the configureKeyExchanges call")
+        && classical.contains("ignoreUnsupported"), classical);
+    String order = messages.get(1);
+    assertTrue(order.startsWith("curve25519-sha256 is listed before") && order.contains("through Bouncy Castle")
+        && order.contains("ignoreUnsupported") && !order.contains("JSch"), order);
+    String outside = CONFIG.replace("package org.apache.sshd.common.config;", "package com.example.ssh;")
+        .replace(" // kex", "");
+    assertTagged("com.example.ssh.T2", outside);
+  }
+
   @Test
   void reportsClassicalAndMisorderedLists() {
     assertTagged("org.apache.sshd.common.kex.T1", LISTS);

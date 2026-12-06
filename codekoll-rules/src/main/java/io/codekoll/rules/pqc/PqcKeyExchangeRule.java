@@ -225,12 +225,13 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       private @Nullable String sshKexListMessage(PqcSites.Request request, RuleContext ctx) {
         List<String> ahead = new ArrayList<>();
         boolean sshd = PqcSites.isSshdKexList(request.tree());
+        boolean configured = PqcSites.isSshdConfigureKex(request.tree());
         for (PqcSites.Named named : request.names()) {
           if (named.classification() instanceof Classification.PostQuantum) {
             if (ahead.isEmpty()) {
               return null;
             }
-            return sshd ? PqcGuidance.sshdKexListOrder(ahead, named.written())
+            return sshd ? PqcGuidance.sshdKexListOrder(ahead, named.written(), configured)
                 : PqcGuidance.jschKexOrder(ahead, named.written());
           }
           ahead.add(named.written());
@@ -239,11 +240,12 @@ public final class PqcKeyExchangeRule extends AbstractRule {
           return PqcGuidance.jschKex(ahead, jschHasMlKem(ctx));
         }
         // As for SSHD constants: a method that starts from SSHD's defaults or names a post-quantum
-        // entry elsewhere builds its list some other way.
-        return PqcSites.enclosingMethodUsesSshdDefaults(getCurrentPath())
+        // entry elsewhere builds its list some other way. configureKeyExchanges replaces the
+        // manager's list, so reading the defaults in the same method does not excuse it.
+        return !configured && PqcSites.enclosingMethodUsesSshdDefaults(getCurrentPath())
             || PqcSites.enclosingMethodNamesSshdPostQuantum(getCurrentPath(), ctx)
             ? null
-            : PqcGuidance.sshdKexList(ahead);
+            : PqcGuidance.sshdKexList(ahead, configured);
       }
 
       /**

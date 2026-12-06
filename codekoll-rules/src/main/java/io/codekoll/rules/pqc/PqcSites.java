@@ -235,6 +235,9 @@ final class PqcSites {
   /** Apache SSHD: its algorithm enums are matched only when their owner type is in this package. */
   private static final String SSHD_PACKAGE = "org.apache.sshd.";
   private static final String SSHD_KEX_OWNER = "BuiltinDHFactories";
+  private static final String SSHD_PARSE_LIST = "parseDHFactoriesList";
+  private static final String SSHD_CONFIG_READER = "SshConfigFileReader";
+  private static final String SSHD_CONFIGURE_KEX = "configureKeyExchanges";
   private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
   /** Calls on an algorithm constant that read it instead of choosing it. */
   private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
@@ -1228,34 +1231,50 @@ final class PqcSites {
   }
 
   /**
-   * {@code BuiltinDHFactories.parseDHFactoriesList("curve25519-sha256,ecdh-sha2-nistp256")}, or the
-   * names as separate constant arguments: an SSHD key exchange list in written order, judged like a
-   * JSch "kex" list. SSHD splits on ',' without trimming and resolves each entry ignoring case, so an
-   * entry with spaces around it, or an empty one, names no factory and is dropped: it is skipped here
-   * too. An unknown name may be an extension the project registered, so it leaves the list alone.
+   * {@code BuiltinDHFactories.parseDHFactoriesList("curve25519-sha256,ecdh-sha2-nistp256")}, the
+   * names as separate constant arguments, or the same string given to
+   * {@code SshConfigFileReader.configureKeyExchanges(manager, "...", ...)}: an SSHD key exchange list
+   * in written order, judged like a JSch "kex" list. SSHD splits on ',' without trimming and resolves
+   * each entry ignoring case, so an entry with spaces around it, or an empty one, names no factory: it
+   * is skipped here too (configureKeyExchanges with lenient false throws on it instead). An unknown
+   * name may be an extension the project registered, so it leaves the list alone.
    */
   private static Optional<Request> matchSshdKexList(TreePath path, MethodInvocationTree call,
       MemberSelectTree select, RuleContext ctx) {
-    if (!select.getIdentifier().contentEquals("parseDHFactoriesList") || call.getArguments().isEmpty()) {
-      return Optional.empty();
-    }
+    Name method = select.getIdentifier();
+    List<? extends ExpressionTree> arguments = call.getArguments();
+    String owner;
     List<String> entries = new ArrayList<>();
-    for (ExpressionTree argument : call.getArguments()) {
-      @Nullable String value = constantString(new TreePath(path, argument), ctx);
+    if (method.contentEquals(SSHD_PARSE_LIST) && !arguments.isEmpty()) {
+      owner = SSHD_KEX_OWNER;
+      for (ExpressionTree argument : arguments) {
+        @Nullable String value = constantString(new TreePath(path, argument), ctx);
+        if (value == null) {
+          return Optional.empty();
+        }
+        if (arguments.size() == 1) {
+          entries.addAll(Arrays.asList(value.split(",", -1)));
+        } else {
+          entries.add(value);
+        }
+      }
+    } else if (method.contentEquals(SSHD_CONFIGURE_KEX) && arguments.size() == 5) {
+      // configureKeyExchanges(manager, "...", lenient, transformer, ignoreUnsupported) parses its
+      // second argument with parseDHFactoriesList(String); the PropertyResolver overload has no constant.
+      owner = SSHD_CONFIG_READER;
+      @Nullable String value = constantString(new TreePath(path, arguments.get(1)), ctx);
       if (value == null) {
         return Optional.empty();
       }
-      if (call.getArguments().size() == 1) {
-        entries.addAll(Arrays.asList(value.split(",", -1)));
-      } else {
-        entries.add(value);
-      }
+      entries.addAll(Arrays.asList(value.split(",", -1)));
+    } else {
+      return Optional.empty();
     }
     entries.removeIf(entry -> entry.isEmpty() || !entry.equals(entry.strip()));
-    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
-    return method != null && method.getEnclosingElement() instanceof TypeElement owner
-            && owner.getSimpleName().contentEquals(SSHD_KEX_OWNER)
-            && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    return element != null && element.getEnclosingElement() instanceof TypeElement type
+            && type.getSimpleName().contentEquals(owner)
+            && type.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
         ? kexList(call, entries)
         : Optional.empty();
   }
@@ -1263,12 +1282,22 @@ final class PqcSites {
   /**
    * Whether {@code tree} is an SSHD key exchange list parsed from wire names, not a JSch setting. The
    * method name suffices for a matched request: matchSshdKexList is the only matcher that makes an
-   * SSH_KEX_LIST request at a parseDHFactoriesList call, and JSch's come from setConfig, put and
-   * setProperty.
+   * SSH_KEX_LIST request at a parseDHFactoriesList or configureKeyExchanges call, and JSch's come
+   * from setConfig, put and setProperty.
    */
+  /**
+   * Whether {@code tree} is {@code SshConfigFileReader.configureKeyExchanges(manager, "...", ...)}, which
+   * replaces the manager's key exchange list with the one it parses.
+   */
+  static boolean isSshdConfigureKex(Tree tree) {
+    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
+        && select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX);
+  }
+
   static boolean isSshdKexList(Tree tree) {
     return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && select.getIdentifier().contentEquals("parseDHFactoriesList");
+        && (select.getIdentifier().contentEquals(SSHD_PARSE_LIST)
+            || select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX));
   }
 
   /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */
