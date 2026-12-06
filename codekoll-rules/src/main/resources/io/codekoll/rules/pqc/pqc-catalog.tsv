@@ -435,10 +435,14 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # jwt.subtle (EcdsaSigner, Ed25519Verifier, EciesEncrypt, JwtEcdsaPublicKeySign, ...) where created,
 # only when the class resolves to Tink's package (read with javap from 1.24.0). A subtle ECIES KEM
 # beside ML-KEM in one method is a hybrid's classical half and stays silent. HpkeEncrypt/HpkeDecrypt
-# are not listed: their key may be X-Wing. Not covered yet (#150): the proto enums, key generation
-# through subtle helpers (Ed25519Sign.KeyPair.newKeyPair(), EllipticCurves.generateKeyPair(...),
-# X25519.generatePrivateKey()), raw agreement (EllipticCurves.computeSharedSecret,
-# X25519.computeSharedSecret), and HpkeEncrypt/HpkeDecrypt.create with a classical key.
+# are not listed: their key may be X-Wing. The subtle key generation and raw agreement helpers
+# (EllipticCurves.generateKeyPair/computeSharedSecret, X25519.generatePrivateKey/computeSharedSecret,
+# Ed25519Sign.KeyPair.newKeyPair/newKeyPairFromSeed) are classified by the KEY_PAIR_GENERATOR,
+# KEY_FACTORY and KEY_AGREEMENT sections under the JCA name each stands for
+# (PqcSites.TINK_KEY_HELPERS), not here. Not covered yet (#150): the proto enums,
+# EllipticCurves.getNistP256Params/getCurveSpec/getEcPublicKey/getEcPrivateKey, EngineFactory's JCA
+# factory wrappers (EngineFactory.KEY_AGREEMENT.getInstance("ECDH")), and HpkeEncrypt/HpkeDecrypt.create
+# with a classical key.
 TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363,EcdsaSignJce,EcdsaVerifyJce,EcdsaSigner,EcdsaVerifier
 TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput,Ed25519Sign,Ed25519Verify,Ed25519Signer,Ed25519Verifier
 TINK_SIGNATURE	VULNERABLE	RSA	SIGNATURE	RsaSsaPkcs1Parameters,RsaSsaPkcs1SignKeyManager,createRsaSsaPkcs1KeyTemplate,RSA_SSA_PKCS1_3072_SHA256_F4,RSA_SSA_PKCS1_3072_SHA256_F4_WITHOUT_PREFIX,RSA_SSA_PKCS1_4096_SHA512_F4,RsaSsaPkcs1SignJce,RsaSsaPkcs1VerifyJce,RsaSsaPkcs1Signer,RsaSsaPkcs1Verifier
