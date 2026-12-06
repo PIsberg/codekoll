@@ -42,7 +42,7 @@ public final class UnusedLocalRule extends AbstractRule {
   public String explanation() {
     return "A local that is only declared or only assigned does no work. Enhanced-for "
         + "variables, the unnamed variable, annotated locals and names starting with ignored "
-        + "or unused are exempt.";
+        + "or unused, and anything under @SuppressWarnings(\"unused\") are exempt.";
   }
 
   @Override
@@ -65,6 +65,7 @@ public final class UnusedLocalRule extends AbstractRule {
       public Void visitVariable(VariableTree node, RuleContext ctx) {
         Element e = ctx.trees().getElement(getCurrentPath());
         if (e != null && e.getKind() == ElementKind.LOCAL_VARIABLE && !isExempt(node)
+            && !UnusedSuppression.covers(e)
             && !reads.contains(e)) {
           String name = node.getName().toString();
           ctx.report(node, node.getInitializer() == null

@@ -41,6 +41,51 @@ class UnusedPrivateRuleTest {
   }
 
   @Test
+  void exemptNativeMethod() { // #105
+    RuleTestHarness.assertFixture(rule, "N20", """
+        class N20 {
+          private native void callback();
+        }
+        """);
+  }
+
+  @Test
+  void exemptSuppressWarningsUnusedOnMemberAndType() { // #104
+    RuleTestHarness.assertFixture(rule, "N21", """
+        class N21 {
+          @SuppressWarnings("unused")
+          private int a;
+          @SuppressWarnings({"rawtypes", "unused"})
+          private void b() {}
+          @SuppressWarnings("unused")
+          static class Inner {
+            private int c;
+          }
+        }
+        """);
+  }
+
+  @Test
+  void otherSuppressWarningsStillFlagged() { // #104
+    RuleTestHarness.assertFixture(rule, "P21", """
+        class P21 {
+          @SuppressWarnings("rawtypes") // :: CK-UNUSED-PRIVATE
+          private int a;
+        }
+        """);
+  }
+
+  @Test
+  void exemptFieldsOfSerializableTypeExceptTransient() { // #103
+    RuleTestHarness.assertFixture(rule, "N22", """
+        class N22 implements java.io.Serializable {
+          private int kept;
+          private transient int dropped; // :: CK-UNUSED-PRIVATE
+        }
+        """);
+  }
+
+  @Test
   void flagsNeverReferencedField() { // 010 FR-003
     RuleTestHarness.assertFixture(rule, "P2", """
         class P2 {

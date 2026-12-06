@@ -53,7 +53,7 @@ public final class UnusedPrivateRule extends AbstractRule {
     return "A private member can only be used inside its own file, so one that is never "
         + "referenced, or a field that is only written, is dead. Exempt: members used by "
         + "method references or lambdas, annotated members or classes (other than java.lang "
-        + "annotations), serialization members, names that appear as string literals, methods "
+        + "annotations), @SuppressWarnings(\"unused\") on the member or an enclosing type, native methods, non-transient fields of Serializable types, serialization members, names that appear as string literals, methods "
         + "sharing a name with an annotated method, and record components.";
   }
 
@@ -100,7 +100,7 @@ public final class UnusedPrivateRule extends AbstractRule {
         Element e = ctx.trees().getElement(getCurrentPath());
         if (e instanceof ExecutableElement m && m.getKind() == ElementKind.METHOD
             && m.getModifiers().contains(Modifier.PRIVATE) && !reads.contains(m)
-            && !exempt(m)) {
+            && !exempt(m, ctx)) {
           ctx.report(node, "Private method '" + m.getSimpleName() + "' is never used");
         }
         return super.visitMethod(node, ctx);
@@ -111,7 +111,7 @@ public final class UnusedPrivateRule extends AbstractRule {
         Element e = ctx.trees().getElement(getCurrentPath());
         if (e != null && e.getKind() == ElementKind.FIELD
             && e.getModifiers().contains(Modifier.PRIVATE) && !reads.contains(e)
-            && !exempt(e)) {
+            && !exempt(e, ctx)) {
           String name = e.getSimpleName().toString();
           ctx.report(node, writes.contains(e)
               ? "Private field '" + name + "' is written but never read"
@@ -120,9 +120,10 @@ public final class UnusedPrivateRule extends AbstractRule {
         return super.visitVariable(node, ctx);
       }
 
-      private boolean exempt(Element e) {
+      private boolean exempt(Element e, RuleContext ctx) {
         String name = e.getSimpleName().toString();
-        if (literals.contains(name) || hasRealAnnotation(e)) {
+        if (literals.contains(name) || hasRealAnnotation(e) || UnusedSuppression.covers(e)
+            || e.getModifiers().contains(Modifier.NATIVE)) {
           return true;
         }
         for (Element c = e.getEnclosingElement(); c != null; c = c.getEnclosingElement()) {
@@ -147,9 +148,19 @@ public final class UnusedPrivateRule extends AbstractRule {
         if ("serialVersionUID".equals(name) || "serialPersistentFields".equals(name)) {
           return true;
         }
+        if (owner instanceof TypeElement t && isDefaultSerialized(t, e, ctx)) {
+          return true;
+        }
         return owner instanceof TypeElement t && t.getKind() == ElementKind.RECORD
             && t.getRecordComponents().stream()
                 .anyMatch(rc -> rc.getSimpleName().contentEquals(name));
+      }
+
+      /** Default serialization reads every non-static, non-transient field of a Serializable type. */
+      private boolean isDefaultSerialized(TypeElement owner, Element field, RuleContext ctx) {
+        return !field.getModifiers().contains(Modifier.STATIC)
+            && !field.getModifiers().contains(Modifier.TRANSIENT)
+            && ctx.isSubtypeOf(owner.asType(), "java.io.Serializable");
       }
 
       private boolean hasRealAnnotation(Element e) {

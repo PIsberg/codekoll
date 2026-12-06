@@ -133,6 +133,18 @@ class UnusedLocalRuleTest {
   }
 
   @Test
+  void exemptSuppressWarningsUnusedOnEnclosingMethod() { // #104
+    RuleTestHarness.assertFixture(rule, "N30", """
+        class N30 {
+          @SuppressWarnings("unused")
+          void m() {
+            int x = 1;
+          }
+        }
+        """);
+  }
+
+  @Test
   void exemptAnnotatedLocal() { // 010 FR-008
     RuleTestHarness.assertFixture(rule, "N6", """
         class N6 {
