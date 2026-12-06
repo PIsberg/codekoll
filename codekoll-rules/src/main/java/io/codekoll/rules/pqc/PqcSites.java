@@ -277,6 +277,16 @@ final class PqcSites {
   private static final List<String> SETTING_MAPS = List.of("java.util.Properties", "java.util.Hashtable");
   /** The system property JSch reads its default "kex" list from. */
   private static final String JSCH_KEX_PROPERTY = "jsch.kex";
+  /**
+   * JSch settings that take SSH signature algorithm names: the host key algorithms it accepts, the user
+   * key algorithms it offers (with the older name, which JSch 2.28.9 still reads), and the algorithms
+   * it accepts for a certificate authority's signature.
+   */
+  private static final List<String> JSCH_SIGNATURE_SETTINGS = List.of("server_host_key", "PubkeyAcceptedAlgorithms",
+      "PubkeyAcceptedKeyTypes", "ca_signature_algorithms");
+  /** The system properties JSch 2.28.9 reads the signature lists' defaults from. */
+  private static final List<String> JSCH_SIGNATURE_PROPERTIES =
+      List.of("jsch.server_host_key", "jsch.client_pubkey", "jsch.ca_signature_algorithms");
   /** Entries of a kex list that signal extensions and choose no key exchange. */
   private static final List<String> KEX_MARKERS = List.of("ext-info-c", "ext-info-s",
       "kex-strict-c-v00@openssh.com", "kex-strict-s-v00@openssh.com");
@@ -731,6 +741,9 @@ final class PqcSites {
     }
     if (JSCH_KEX_PROPERTY.equals(property)) {
       return "java.lang.System".equals(owner) ? kexList(call, value) : Optional.empty();
+    }
+    if (JSCH_SIGNATURE_PROPERTIES.contains(property)) {
+      return "java.lang.System".equals(owner) ? signatureList(call, value) : Optional.empty();
     }
     if (PROTOCOL_PROPERTIES.contains(property)) {
       return "java.lang.System".equals(owner)
@@ -1204,13 +1217,19 @@ final class PqcSites {
 
   /**
    * {@code session.setConfig("kex", "curve25519-sha256,ecdh-sha2-nistp256")}, and the same key put
-   * into the Properties handed to it: the classified names of a constant list, in written order. A
-   * list built at run time ({@code getConfig("kex") + ",..."}) is not followed.
+   * into the Properties handed to it: the classified names of a constant list, in written order. The
+   * signature settings ("server_host_key", "PubkeyAcceptedAlgorithms", "PubkeyAcceptedKeyTypes",
+   * "ca_signature_algorithms") are read the same way. A list built at run time
+   * ({@code getConfig("kex") + ",..."}) is not followed.
    */
   private static Optional<Request> matchKexSetting(TreePath path, MethodInvocationTree call,
       MemberSelectTree select, RuleContext ctx) {
-    if (!isOneOf(select.getIdentifier(), KEX_SETTERS) || call.getArguments().size() != 2
-        || !isKexKey(new TreePath(path, call.getArguments().get(0)), ctx)) {
+    if (!isOneOf(select.getIdentifier(), KEX_SETTERS) || call.getArguments().size() != 2) {
+      return Optional.empty();
+    }
+    @Nullable String setting = settingKey(new TreePath(path, call.getArguments().get(0)), ctx);
+    if (setting == null
+        || !KEX_SETTING.equals(setting) && !JSCH_SIGNATURE_SETTINGS.contains(setting)) {
       return Optional.empty();
     }
     @Nullable String value = constantString(new TreePath(path, call.getArguments().get(1)), ctx);
@@ -1222,21 +1241,44 @@ final class PqcSites {
     if (!ownerName.startsWith(JSCH_PACKAGE) && !SETTING_MAPS.contains(ownerName)) {
       return Optional.empty();
     }
-    return kexList(call, value);
+    return KEX_SETTING.equals(setting) ? kexList(call, value) : signatureList(call, value);
   }
 
   /**
-   * The key of a setting call is "kex" when written as a literal or a constant field: a literal costs
-   * nothing to read, and a key held in a local is not followed.
+   * The key of a setting call when written as a literal or a constant field: a literal costs nothing
+   * to read, and a key held in a local is not followed.
    */
-  private static boolean isKexKey(TreePath key, RuleContext ctx) {
+  private static @Nullable String settingKey(TreePath key, RuleContext ctx) {
     Tree leaf = key.getLeaf();
     if (leaf instanceof LiteralTree literal) {
-      return KEX_SETTING.equals(literal.getValue());
+      return literal.getValue() instanceof String text ? text : null;
     }
     return (leaf instanceof IdentifierTree || leaf instanceof MemberSelectTree)
         && ctx.trees().getElement(key) instanceof VariableElement field
-        && KEX_SETTING.equals(field.getConstantValue());
+        && field.getConstantValue() instanceof String text ? text : null;
+  }
+
+  /**
+   * A JSch signature algorithm list in written order. JSch 2.28.9 splits it on ',' without trimming
+   * and compares each entry exactly, so an entry with spaces around it, or an empty one, names nothing
+   * it negotiates and is skipped. An entry the catalog does not know may be a signature the project
+   * registered ({@code JSch.setConfig(name, class)}), so it leaves the whole list alone.
+   */
+  private static Optional<Request> signatureList(Tree site, String value) {
+    List<Named> names = new ArrayList<>();
+    for (String name : value.split(",", -1)) {
+      if (name.isEmpty() || !name.equals(name.strip())) {
+        continue;
+      }
+      Optional<Classification> classification = PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, name);
+      if (classification.isEmpty()) {
+        return Optional.empty();
+      }
+      names.add(new Named(name, classification.get()));
+    }
+    return names.isEmpty()
+        ? Optional.empty()
+        : Optional.of(new Request(site, RequestType.SSH_SIGNATURE_LIST, names));
   }
 
   /**

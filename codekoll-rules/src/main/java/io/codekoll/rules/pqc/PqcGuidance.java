@@ -300,6 +300,9 @@ final class PqcGuidance {
           + "host and user keys it signs with, which will need ML-DSA replacements once SSH defines "
           + "them.";
       case OPENPGP -> openPgp(names, Role.SIGNATURE);
+      case SSH_SIGNATURE_LIST -> written + " SSH signatures" + threat + "JSch 2.28.9 has no post-quantum "
+          + "signature algorithm, so nothing can replace " + written + " yet: list the host keys it accepts "
+          + "and the user keys it offers, which will need ML-DSA replacements once SSH defines them.";
       case JSCH_KEY_TYPE -> written + " SSH user key signatures" + threat + "JSch 2.28.9 has no post-quantum key "
           + "type, so nothing can replace " + written + " yet: list the keys it generates, which will need "
           + "replacing once SSH defines ML-DSA keys.";

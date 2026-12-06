@@ -31,7 +31,7 @@ public final class PqcSignatureRule extends AbstractRule {
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
       RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS, RequestType.CIPHER_CLASS,
       RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE, RequestType.SSH_SIGNATURE,
-      RequestType.OPENPGP, RequestType.JSCH_KEY_TYPE);
+      RequestType.OPENPGP, RequestType.JSCH_KEY_TYPE, RequestType.SSH_SIGNATURE_LIST);
 
   @Override
   public RuleId id() {
@@ -53,7 +53,7 @@ public final class PqcSignatureRule extends AbstractRule {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA, pairing-based; TLS signature "
         + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
         + "parameters; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys; JSch user key "
-        + "types)";
+        + "types and signature algorithm lists)";
   }
 
   @Override

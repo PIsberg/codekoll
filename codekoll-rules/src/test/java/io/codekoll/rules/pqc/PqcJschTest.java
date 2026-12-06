@@ -48,7 +48,7 @@ class PqcJschTest {
           session.setConfig("kex", "sntrup761x25519-sha512@openssh.com,ecdh-sha2-nistp256");
           session.setConfig("kex", session.getConfig("kex") + ",diffie-hellman-group14-sha1");
           session.setConfig("kex", LEGACY); // kex
-          session.setConfig("server_host_key", "ssh-rsa");
+          session.setConfig("server_host_key", "ssh-rsa"); // sig
           session.setConfig("StrictHostKeyChecking", "no");
           Properties config = new Properties();
           config.put("kex", "diffie-hellman-group14-sha256"); // kex
@@ -96,8 +96,9 @@ class PqcJschTest {
         && kex.get(0).contains("mlkem768x25519-sha256") && kex.get(0).contains("default"), kex.get(0));
     assertTrue(kex.get(1).startsWith("curve25519-sha256 is listed before the post-quantum"), kex.get(1));
     assertTrue(kex.get(0).contains("Bouncy Castle 1.84") && kex.get(1).contains("Bouncy Castle 1.84"), kex.get(1));
-    String sig = messages(new PqcSignatureRule()).get(0);
-    assertTrue(sig.startsWith("RSA ") && sig.contains("JSch"), sig);
+    List<String> sig = messages(new PqcSignatureRule());
+    assertTrue(sig.get(0).startsWith("ssh-rsa SSH signatures") && sig.get(0).contains("JSch"), sig.get(0));
+    assertTrue(sig.get(1).startsWith("RSA ") && sig.get(1).contains("JSch"), sig.get(1));
   }
 
   /**
