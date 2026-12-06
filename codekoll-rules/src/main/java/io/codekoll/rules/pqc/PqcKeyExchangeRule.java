@@ -218,18 +218,32 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       }
 
       /**
-       * A "kex" setting is one ordered list: led by a post-quantum entry, its classical entries are
-       * the fallback; with classical entries ahead of the first post-quantum one, those are reported.
+       * A JSch "kex" setting or an SSHD list parsed from wire names is one ordered list: led by a
+       * post-quantum entry, its classical entries are the fallback; with classical entries ahead of
+       * the first post-quantum one, those are reported.
        */
       private @Nullable String sshKexListMessage(PqcSites.Request request, RuleContext ctx) {
         List<String> ahead = new ArrayList<>();
+        boolean sshd = PqcSites.isSshdKexList(request.tree());
         for (PqcSites.Named named : request.names()) {
           if (named.classification() instanceof Classification.PostQuantum) {
-            return ahead.isEmpty() ? null : PqcGuidance.jschKexOrder(ahead, named.written());
+            if (ahead.isEmpty()) {
+              return null;
+            }
+            return sshd ? PqcGuidance.sshdKexListOrder(ahead, named.written())
+                : PqcGuidance.jschKexOrder(ahead, named.written());
           }
           ahead.add(named.written());
         }
-        return PqcGuidance.jschKex(ahead, jschHasMlKem(ctx));
+        if (!sshd) {
+          return PqcGuidance.jschKex(ahead, jschHasMlKem(ctx));
+        }
+        // As for SSHD constants: a method that starts from SSHD's defaults or names a post-quantum
+        // entry elsewhere builds its list some other way.
+        return PqcSites.enclosingMethodUsesSshdDefaults(getCurrentPath())
+            || PqcSites.enclosingMethodNamesSshdPostQuantum(getCurrentPath(), ctx)
+            ? null
+            : PqcGuidance.sshdKexList(ahead);
       }
 
       /**
@@ -256,8 +270,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
           names = ahead;
         }
         if (PqcSites.enclosingMethodUsesSshdDefaults(getCurrentPath())
-            || PqcSites.enclosingMethodSelects(getCurrentPath(), ctx,
-                other -> other.type() == RequestType.SSH_KEX && other.allPostQuantum())) {
+            || PqcSites.enclosingMethodNamesSshdPostQuantum(getCurrentPath(), ctx)) {
           return null;
         }
         return PqcGuidance.keyEstablishment(request.type(), request.family(), names, builtIn(ctx));

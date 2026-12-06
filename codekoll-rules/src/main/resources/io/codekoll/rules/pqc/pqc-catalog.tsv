@@ -460,10 +460,12 @@ TINK_TEMPLATE_NAME	VULNERABLE	XDH	KEY_ESTABLISHMENT	DHKEM_X25519_HKDF_SHA256_HKD
 # dhg1.getName()). Key exchange is an ordered list: a classical constant written after a
 # post-quantum one in the same ordered list or array is the fallback and stays silent.
 # BaseBuilder.DEFAULT_KEX_PREFERENCE leads with sntrup761x25519 and mlkem768x25519, both run through
-# Bouncy Castle. SSHD has no post-quantum signature. Not covered yet (#150): KeyPairProvider.SSH_RSA
-# and the other key type strings, lists parsed from strings
-# (BuiltinDHFactories.parseDHFactoriesList("...")). A constant statically imported and used bare is
-# matched like a qualified one.
+# Bouncy Castle. SSHD has no post-quantum signature. A list parsed from wire names
+# (BuiltinDHFactories.parseDHFactoriesList("...")) is classified by the SSH_KEX_LIST section below.
+# Not covered yet (#150): KeyPairProvider.SSH_RSA and the other key type strings,
+# parseDHFactoriesList(Collection) or of a String[], a statically imported parseDHFactoriesList,
+# fromFactoryName/resolveFactory, SshConfigFileReader.configureKeyExchanges and the KexAlgorithms
+# config property. A constant statically imported and used bare is matched like a qualified one.
 SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256
 SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521
 SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448
@@ -517,7 +519,10 @@ OPENPGP	POST_QUANTUM	ML_KEM	-	MLKEM768_X25519,MLKEM1024_X448,generateMLKEM768X25
 # is dropped with an INFO log. User keys are KeyPair.genKeyPair(jsch, type) with a KeyPair type id;
 # JSch has no post-quantum key type. Not covered yet (#150): server_host_key and
 # PubkeyAcceptedAlgorithms lists, OpenSSHConfig KexAlgorithms, lists built at run time,
-# setConfig(Hashtable) with a map built elsewhere.
+# setConfig(Hashtable) with a map built elsewhere. Apache SSHD 2.20.1 uses the same wire names in
+# BuiltinDHFactories.parseDHFactoriesList: one constant string, which SSHD splits on ',' without
+# trimming (an entry with spaces around it, or an empty one, names no factory and is skipped), or
+# one constant name per argument; names resolve ignoring case, as here.
 SSH_KEX_LIST	VULNERABLE	DH	KEY_ESTABLISHMENT	diffie-hellman-group14-sha256,diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group15-sha512,diffie-hellman-group16-sha512,diffie-hellman-group17-sha512,diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha1,diffie-hellman-group-exchange-sha256,diffie-hellman-group-exchange-sha224@ssh.com,diffie-hellman-group-exchange-sha384@ssh.com,diffie-hellman-group-exchange-sha512@ssh.com,diffie-hellman-group14-sha256@ssh.com,diffie-hellman-group14-sha224@ssh.com,diffie-hellman-group15-sha256@ssh.com,diffie-hellman-group15-sha384@ssh.com,diffie-hellman-group16-sha512@ssh.com,diffie-hellman-group16-sha384@ssh.com,diffie-hellman-group18-sha512@ssh.com
 SSH_KEX_LIST	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
 SSH_KEX_LIST	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519-sha256,curve25519-sha256@libssh.org,curve448-sha512
