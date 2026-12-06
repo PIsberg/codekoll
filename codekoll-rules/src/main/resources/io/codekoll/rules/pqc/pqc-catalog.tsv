@@ -255,9 +255,10 @@ JOSE_KEY_MANAGEMENT	NOT_ASYMMETRIC	-	-	A128KW,A192KW,A256KW,A128GCMKW,A192GCMKW,
 # post-quantum replacement, and PqcGuidance gives each its own advice; Cramer-Shoup gets the usual
 # ML-KEM advice. Bouncy Castle's SM9 JCA names (SM9, SM9-KEM, SM9-SIGN, SM9-ENC) are classified by
 # the SM9 provider token in PqcCatalog. Not listed: RSABlindingFactorGenerator (it makes a blinding
-# factor for RSABlindingEngine, which is reported), and the BLS12_381 scheme classes
-# (BLS12_381BasicScheme, BLS12_381MessageAugmentation, BLS12_381ProofOfPossession,
-# BLS12_381Aggregation), whose static keyGen/sign/aggregate calls no matcher covers yet.
+# factor for RSABlindingEngine, which is reported). The BLS12_381 scheme classes have private
+# constructors: PqcSites matches their static calls instead (#162), qualified or statically
+# imported, with keyGen as key material and sign, verify, aggregateVerify, fastAggregateVerify,
+# popProve, popVerify and aggregate as signatures.
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSAEngine
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSABlindedEngine
 CIPHER_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSACoreEngine
@@ -352,6 +353,10 @@ SIGNER_CLASS	VULNERABLE	EC	SIGNATURE	ECCSISigner
 SIGNER_CLASS	VULNERABLE	EC	SIGNATURE	BIP340Signer
 SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	SM9Signer
 SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	BLSSigner
+SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	BLS12_381BasicScheme
+SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	BLS12_381MessageAugmentation
+SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	BLS12_381ProofOfPossession
+SIGNER_CLASS	VULNERABLE	PAIRING	SIGNATURE	BLS12_381Aggregation
 SIGNER_CLASS	VULNERABLE	EC	SIGNATURE	BcECContentSignerBuilder
 SIGNER_CLASS	VULNERABLE	EC	SIGNATURE	BcECContentVerifierProviderBuilder
 SIGNER_CLASS	VULNERABLE	DSA	SIGNATURE	DSASigner
