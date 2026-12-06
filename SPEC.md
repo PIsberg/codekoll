@@ -564,9 +564,13 @@ this grammar, so a new JDK signature name still needs a catalog row. The same gr
 `MQVWITHSHA256KDF`, `X25519withSHA256HKDF`) are classified by their agreement part, matched exactly,
 the rest ending in `KDF` and no post-quantum name in it; its IES ciphers by row (`IES`) or token
 (`DHIES`, `XIES`), and its EC-based ETSI KEM and RSA-KEM ciphers by token (`ETSIKEM`,
-`RSA-KTS-KEM`); its post-quantum KEM ciphers (`BIKE`, `HQC`, `XWING`) stay unclassified. Not yet:
-`AlgorithmParameters` `IES` (shared by the DH, EC and XDH IES ciphers, so no one family fits),
-`ED25519` and `ED448`, and `KeyPairGenerator` names with a KDF (`ECDHWITHSHA1KDF`).
+`RSA-KTS-KEM`); its post-quantum KEM ciphers (`BIKE`, `HQC`, `XWING`) stay unclassified. Rows cover
+its EdDSA parameters (`AlgorithmParameters` `ED25519`, `ED448` and their OIDs) and the EC generator it
+also registers as `ECDHWITHSHA1KDF`. Deliberately unclassified: `AlgorithmParameters` `IES` (shared by
+the DH, EC and XDH IES ciphers, so no one family fits) and `CONTEXT` (the context string of ML-DSA,
+SLH-DSA and composite signatures). Not yet: the OID aliases Bouncy Castle registers for its classical
+algorithms (`KeyPairGenerator` `1.3.133.16.840.63.0.2`, `KeyFactory` `1.2.840.10046.2.1`, about 30
+per request type).
 
 ### 6.12 Pack `dead-code`
 

@@ -253,4 +253,22 @@ class PqcKeyMaterialRuleTest {
         """);
   }
 
+
+  /** Bouncy Castle 1.87's EdDSA parameters and its ECDHWITHSHA1KDF generator name (#150). */
+  @Test
+  void reportsBouncyCastleEdDsaParametersAndKdfGenerator() {
+    RuleTestHarness.assertFixture(rule, "BCAP2", """
+        import java.security.AlgorithmParameters;
+        import java.security.KeyPairGenerator;
+        class BCAP2 {
+          void m() throws Exception {
+            AlgorithmParameters.getInstance("ED25519", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("1.3.101.113", "BC"); // :: CK-PQC-KEY-MATERIAL
+            KeyPairGenerator.getInstance("ECDHWITHSHA1KDF", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("CONTEXT", "BC");
+          }
+        }
+        """);
+  }
+
 }

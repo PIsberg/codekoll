@@ -186,6 +186,27 @@ class PqcCatalogTest {
     }
   }
 
+  /**
+   * Bouncy Castle 1.87's last classical textual JCA names (its OID aliases are not covered yet): EdDSA
+   * parameters (edec.AlgorithmParametersSpi) and the ECDH generator it also registers as ECDHWITHSHA1KDF
+   * (ec.KeyPairGeneratorSpi$ECDH), read with javap (#150).
+   */
+  @Test
+  void bouncyCastleEdDsaParametersAndKdfGeneratorClassify() {
+    for (String name : List.of("ED25519", "ED448", "1.3.101.112", "OID.1.3.101.113")) {
+      Vulnerable entry = vulnerable(RequestType.ALGORITHM_PARAMETERS, name);
+      assertEquals(Family.EDDSA, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    }
+    Vulnerable generator = vulnerable(RequestType.KEY_PAIR_GENERATOR, "ECDHWITHSHA1KDF");
+    assertEquals(Family.EC, generator.family());
+    assertEquals(Role.KEY_MATERIAL, generator.role());
+    // Only the generator name exists; the agreement grammar stays a KeyAgreement grammar.
+    assertTrue(PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, "ECDHWITHSHA256KDF").isEmpty());
+    // CONTEXT parameters carry the context string of ML-DSA, SLH-DSA and composite signatures.
+    assertTrue(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "CONTEXT").isEmpty());
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {
