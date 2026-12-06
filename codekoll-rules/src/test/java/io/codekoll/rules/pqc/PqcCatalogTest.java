@@ -40,6 +40,17 @@ class PqcCatalogTest {
     assertInstanceOf(PostQuantum.class, classify(RequestType.TINK_SIGNATURE, "CompositeMlDsaParameters"));
   }
 
+  /** SSHD constants classify by enum; its post-quantum key exchanges stay silent (#150). */
+  @Test
+  void sshdConstantsClassifyByEnum() {
+    assertEquals(Family.DH, vulnerable(RequestType.SSH_KEX, "dhg14_256").family());
+    assertEquals(Family.XDH, vulnerable(RequestType.SSH_KEX, "curve25519_libssh").family());
+    assertEquals(Family.EDDSA, vulnerable(RequestType.SSH_SIGNATURE, "sk_ssh_ed25519").family());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.SSH_SIGNATURE, "rsaSHA512_cert").role());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX, "mlkem1024nistp384"));
+    assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX, "sntrup761x25519_openssh"));
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

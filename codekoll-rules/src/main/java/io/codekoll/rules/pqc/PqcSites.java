@@ -1,7 +1,9 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.ConstantCaseLabelTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
@@ -39,8 +41,8 @@ import org.jspecify.annotations.Nullable;
  * Recognises places where code selects an algorithm: JCA/JCE factory calls, parameter
  * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
  * signature methods, JOSE constants, library classes that name their algorithm, and Google Tink's
- * parameters classes, key managers and constants (matched only when their owner type resolves into
- * Tink's package). Only names that
+ * parameters classes, key managers and constants, and Apache SSHD's key exchange and signature
+ * enums (both matched only when their owner type resolves into the library's package). Only names that
  * are compile-time constants, or effectively final locals initialised with one, are considered; a
  * name computed at runtime is not guessed at.
  */
@@ -77,6 +79,12 @@ final class PqcSites {
           .map(named -> ((Vulnerable) named.classification()).role())
           .findFirst()
           .orElse(Role.KEY_MATERIAL);
+    }
+
+    /** Whether every name is post-quantum, of any family. */
+    boolean allPostQuantum() {
+      return !names.isEmpty()
+          && names.stream().allMatch(named -> named.classification() instanceof Classification.PostQuantum);
     }
 
     boolean selectsPostQuantum(Family family) {
@@ -219,6 +227,22 @@ final class PqcSites {
   private static final List<RequestType> TINK_TYPES = List.of(RequestType.TINK_SIGNATURE,
       RequestType.TINK_JWT_SIGNATURE, RequestType.TINK_HYBRID);
 
+  /** Apache SSHD: its algorithm enums are matched only when their owner type is in this package. */
+  private static final String SSHD_PACKAGE = "org.apache.sshd.";
+  private static final String SSHD_KEX_OWNER = "BuiltinDHFactories";
+  private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
+  /** Calls on an algorithm constant that read it instead of choosing it. */
+  private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
+      "toString", "ordinal", "compareTo");
+  /** Calls that test or drop the algorithm passed to them: hardening, not a choice. */
+  private static final List<String> SSHD_REMOVALS = List.of("remove", "contains", "equals", "indexOf");
+  /** Calls whose result keeps the written order; EnumSet.of and Set.of do not. */
+  private static final List<String> ORDERED_LIST_OWNERS = List.of("Arrays", "List", "Stream", "ImmutableList");
+  private static final List<String> ORDERED_LIST_FACTORIES = List.of("asList", "of");
+  /** SSHD's own defaults, which lead with post-quantum key exchange since 2.20. */
+  private static final List<String> SSHD_DEFAULTS = List.of("getKeyExchangeFactories",
+      "setUpDefaultKeyExchanges", "DEFAULT_KEX_PREFERENCE");
+
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
 
@@ -316,6 +340,35 @@ final class PqcSites {
 
   /** Whether the method enclosing {@code path} contains a factory call satisfying {@code test}. */
   static boolean enclosingMethodContains(TreePath path, RuleContext ctx, Predicate<Request> test) {
+    return anyInEnclosingMethod(path, site -> !(site.getLeaf() instanceof MemberSelectTree)
+        && match(site, ctx).filter(test).isPresent());
+  }
+
+  /**
+   * Whether the method enclosing {@code path} names a constant satisfying {@code test}: the
+   * counterpart of {@link #enclosingMethodContains} for field accesses such as
+   * {@code BuiltinDHFactories.mlkem768x25519}. Kept apart so that SSHD's constants never count as a
+   * JCA exchange's hybrid partner.
+   */
+  static boolean enclosingMethodSelects(TreePath path, RuleContext ctx, Predicate<Request> test) {
+    return anyInEnclosingMethod(path, site -> site.getLeaf() instanceof MemberSelectTree
+        && match(site, ctx).filter(test).isPresent());
+  }
+
+  /**
+   * Whether the method enclosing {@code path} starts from SSHD's default key exchange list
+   * ({@code getKeyExchangeFactories()}, {@code setUpDefaultKeyExchanges(...)},
+   * {@code DEFAULT_KEX_PREFERENCE}), which leads with post-quantum entries.
+   */
+  static boolean enclosingMethodUsesSshdDefaults(TreePath path) {
+    return anyInEnclosingMethod(path, site -> site.getLeaf() instanceof MemberSelectTree select
+        ? isOneOf(select.getIdentifier(), SSHD_DEFAULTS)
+        : site.getLeaf() instanceof MethodInvocationTree call
+            && isOneOfNullable(methodName(call), SSHD_DEFAULTS));
+  }
+
+  /** Visits the calls, creations and field accesses of the enclosing method until one passes. */
+  private static boolean anyInEnclosingMethod(TreePath path, Predicate<TreePath> test) {
     TreePath method = path;
     while (method != null && !(method.getLeaf() instanceof MethodTree)) {
       method = method.getParentPath();
@@ -327,18 +380,26 @@ final class PqcSites {
     new TreePathScanner<Void, Void>() {
       @Override
       public Void visitMethodInvocation(MethodInvocationTree node, Void unused) {
-        if (!found.get() && match(getCurrentPath(), ctx).filter(test).isPresent()) {
-          found.set(true);
-        }
+        check();
         return super.visitMethodInvocation(node, unused);
       }
 
       @Override
       public Void visitNewClass(NewClassTree node, Void unused) {
-        if (!found.get() && match(getCurrentPath(), ctx).filter(test).isPresent()) {
+        check();
+        return super.visitNewClass(node, unused);
+      }
+
+      @Override
+      public Void visitMemberSelect(MemberSelectTree node, Void unused) {
+        check();
+        return super.visitMemberSelect(node, unused);
+      }
+
+      private void check() {
+        if (!found.get() && test.test(getCurrentPath())) {
           found.set(true);
         }
-        return super.visitNewClass(node, unused);
       }
     }.scan(method, null);
     return found.get();
@@ -630,6 +691,99 @@ final class PqcSites {
     return Optional.empty();
   }
 
+  /** {@code BuiltinDHFactories.curve25519}, {@code BuiltinSignatures.ed25519}. */
+  private static Optional<Request> matchSshdConstant(TreePath path, MemberSelectTree select,
+      Name owner, RuleContext ctx) {
+    if (!isOneOf(owner, SSHD_CONSTANT_OWNERS) || readsConstant(path)) {
+      return Optional.empty();
+    }
+    RequestType type = owner.contentEquals(SSHD_KEX_OWNER) ? RequestType.SSH_KEX : RequestType.SSH_SIGNATURE;
+    String constant = select.getIdentifier().toString();
+    Optional<Classification> classification = PqcCatalog.classify(type, constant);
+    return classification.isPresent() && ctx.trees().getElement(path) instanceof VariableElement field
+            && field.getEnclosingElement() instanceof TypeElement enumType
+            && enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
+        ? Optional.of(new Request(select, type, List.of(new Named(constant, classification.get()))))
+        : Optional.empty();
+  }
+
+  /**
+   * Whether the constant at {@code path} is compared, tested, dropped or read rather than chosen:
+   * {@code f == BuiltinDHFactories.dhg1}, {@code case BuiltinDHFactories.dhg1 ->},
+   * {@code kex.remove(BuiltinDHFactories.dhg1)}, {@code BuiltinDHFactories.dhg1.getName()}.
+   */
+  private static boolean readsConstant(TreePath path) {
+    TreePath parentPath = path.getParentPath();
+    if (parentPath == null) {
+      return false;
+    }
+    Tree parent = parentPath.getLeaf();
+    if (parent.getKind() == Tree.Kind.EQUAL_TO || parent.getKind() == Tree.Kind.NOT_EQUAL_TO
+        || parent instanceof ConstantCaseLabelTree || parent instanceof CaseTree) {
+      return true;
+    }
+    if (parent instanceof MemberSelectTree receiver) {
+      return isOneOf(receiver.getIdentifier(), SSHD_QUERIES);
+    }
+    return parent instanceof MethodInvocationTree call && call.getArguments().contains(path.getLeaf())
+        && isOneOfNullable(methodName(call), SSHD_REMOVALS);
+  }
+
+  private static @Nullable Name methodName(MethodInvocationTree call) {
+    if (call.getMethodSelect() instanceof MemberSelectTree select) {
+      return select.getIdentifier();
+    }
+    return call.getMethodSelect() instanceof IdentifierTree plain ? plain.getName() : null;
+  }
+
+  /**
+   * The requests of {@code type} in the argument list or array initializer that holds the site at
+   * {@code path}, in written order and including the site's own; empty when the site is in
+   * neither. An ordered algorithm list such as SSH key exchange is usually written this way:
+   * {@code Arrays.asList(BuiltinDHFactories.mlkem768x25519, BuiltinDHFactories.curve25519)}. Only
+   * calls that keep the written order count: {@code Arrays.asList}, {@code List.of},
+   * {@code Stream.of}, {@code ImmutableList.of}; {@code EnumSet.of} iterates by ordinal.
+   */
+  static List<Request> listedWith(TreePath path, RuleContext ctx, RequestType type) {
+    TreePath parent = path.getParentPath();
+    if (parent == null) {
+      return List.of();
+    }
+    List<? extends ExpressionTree> elements;
+    if (parent.getLeaf() instanceof MethodInvocationTree call && isOrderedListFactory(call)) {
+      elements = call.getArguments();
+    } else if (parent.getLeaf() instanceof NewArrayTree array && array.getInitializers() != null) {
+      elements = array.getInitializers();
+    } else {
+      return List.of();
+    }
+    if (!elements.contains(path.getLeaf())) {
+      return List.of();
+    }
+    List<Request> listed = new ArrayList<>();
+    for (ExpressionTree element : elements) {
+      match(new TreePath(parent, element), ctx)
+          .filter(request -> request.type() == type)
+          .ifPresent(listed::add);
+    }
+    return listed;
+  }
+
+  /** The tree of the first entry with a vulnerable name; the list is non-empty and has one. */
+  static Tree firstVulnerable(List<Request> listed) {
+    return listed.stream()
+        .filter(entry -> !entry.vulnerable().isEmpty())
+        .findFirst()
+        .orElseThrow()
+        .tree();
+  }
+
+  private static boolean isOrderedListFactory(MethodInvocationTree call) {
+    return call.getMethodSelect() instanceof MemberSelectTree select
+        && isOneOf(select.getIdentifier(), ORDERED_LIST_FACTORIES)
+        && isOneOfNullable(simpleNameOf(select.getExpression()), ORDERED_LIST_OWNERS);
+  }
+
   private static boolean inTink(TypeElement type) {
     return type.getQualifiedName().toString().startsWith(TINK_PACKAGE);
   }
@@ -645,6 +799,10 @@ final class PqcSites {
       if (tink.isPresent()) {
         return tink;
       }
+      Optional<Request> sshd = matchSshdConstant(path, select, ownerName, ctx);
+      if (sshd.isPresent()) {
+        return sshd;
+      }
     }
     if (!isOneOf(select.getIdentifier(), NAMED_SPEC_FIELDS)) {
       return Optional.empty();
@@ -659,6 +817,10 @@ final class PqcSites {
     return PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, field)
         .map(c -> new Request(select, RequestType.PARAMETER_SPEC, List.of(new Named(
             c instanceof Vulnerable v ? v.canonicalName() : field, c))));
+  }
+
+  private static boolean isOneOfNullable(@Nullable Name name, List<String> candidates) {
+    return name != null && isOneOf(name, candidates);
   }
 
   private static boolean isOneOf(Name name, List<String> candidates) {

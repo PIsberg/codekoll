@@ -13,6 +13,7 @@ import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import io.codekoll.rules.support.SourceKinds;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -28,7 +29,7 @@ public final class PqcSignatureRule extends AbstractRule {
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.SIGNATURE,
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
       RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS,
-      RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE);
+      RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE, RequestType.SSH_SIGNATURE);
 
   @Override
   public RuleId id() {
@@ -49,7 +50,7 @@ public final class PqcSignatureRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature "
         + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
-        + "parameters)";
+        + "parameters; Apache SSHD signatures)";
   }
 
   @Override
@@ -70,7 +71,7 @@ public final class PqcSignatureRule extends AbstractRule {
         + "and elsewhere Bouncy Castle PQC does. For JWS, "
         + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for Google Tink, use MlDsaParameters or "
         + "CompositeMlDsaParameters (JwtMlDsaParameters for JWT) with Conscrypt on the classpath; for "
-        + "TLS and XML signatures the migration waits on certificates and on the platform offering "
+        + "SSH, TLS and XML signatures the migration waits on certificates and on the platform offering "
         + "ML-DSA there.";
   }
 
@@ -122,8 +123,21 @@ public final class PqcSignatureRule extends AbstractRule {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
-            .ifPresent(request -> ctx.report(node,
-                PqcGuidance.signature(request.type(), request.vulnerableNames(), builtIn(ctx))));
+            .ifPresent(request -> {
+              List<String> names = request.vulnerableNames();
+              if (request.type() == RequestType.SSH_SIGNATURE) {
+                // A list of SSH signatures is one finding, at its first entry, naming them all.
+                List<PqcSites.Request> listed =
+                    PqcSites.listedWith(getCurrentPath(), ctx, RequestType.SSH_SIGNATURE);
+                if (!listed.isEmpty()) {
+                  if (!PqcSites.firstVulnerable(listed).equals(node)) {
+                    return;
+                  }
+                  names = listed.stream().flatMap(entry -> entry.vulnerableNames().stream()).toList();
+                }
+              }
+              ctx.report(node, PqcGuidance.signature(request.type(), names, builtIn(ctx)));
+            });
       }
     };
   }

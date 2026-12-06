@@ -404,4 +404,46 @@ class PqcSignatureRuleTest {
         true);
     assertTrue(advice.contains("Conscrypt") && advice.contains("SignatureConfig2026"), advice);
   }
+  /** Apache SSHD 2.20.1 signature constants; it offers no post-quantum one, so all are reported (#150). */
+  @Test
+  void flagsSshdSignatureConstants() {
+    RuleTestHarness.assertFixture(rule, "org.apache.sshd.common.signature.T9", """
+        package org.apache.sshd.common.signature;
+        import java.util.List;
+        class T9 {
+          enum BuiltinSignatures { dsa, rsaSHA256, nistp256_cert, ed25519, sk_ssh_ed25519 }
+          List<BuiltinSignatures> m() {
+            Object a = BuiltinSignatures.dsa; // :: CK-PQC-SIGNATURE
+            Object b = BuiltinSignatures.nistp256_cert; // :: CK-PQC-SIGNATURE
+            Object c = BuiltinSignatures.sk_ssh_ed25519; // :: CK-PQC-SIGNATURE
+            return List.of(BuiltinSignatures.rsaSHA256, // :: CK-PQC-SIGNATURE
+                BuiltinSignatures.ed25519);
+          }
+          boolean check(BuiltinSignatures s) {
+            return s == BuiltinSignatures.dsa;
+          }
+        }
+        """);
+    RuleTestHarness.assertFixture(rule, "com.example.ssh.T10", """
+        package com.example.ssh;
+        class T10 {
+          enum BuiltinSignatures { rsa }
+          Object m() {
+            return BuiltinSignatures.rsa;
+          }
+        }
+        """);
+    var listed = RuleTestHarness.run(rule, "org.apache.sshd.common.signature.T13", """
+        package org.apache.sshd.common.signature;
+        class T13 {
+          enum BuiltinSignatures { rsaSHA256, ed25519 }
+          Object[] m() {
+            return new Object[] {BuiltinSignatures.rsaSHA256, BuiltinSignatures.ed25519};
+          }
+        }
+        """).findings().stream().map(io.codekoll.api.Finding::message).toList();
+    assertTrue(listed.size() == 1 && listed.get(0).startsWith("rsaSHA256, ed25519 "), listed::toString);
+    String advice = PqcGuidance.signature(RequestType.SSH_SIGNATURE, java.util.List.of("ed25519"), true);
+    assertTrue(advice.contains("SSHD") && advice.contains("no post-quantum"), advice);
+  }
 }
