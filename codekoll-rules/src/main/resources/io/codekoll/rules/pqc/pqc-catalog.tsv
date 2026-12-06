@@ -416,8 +416,9 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # decides. CompositeMlDsaParameters pairs ML-DSA with a classical algorithm (the recommended
 # hybrid); its ClassicalAlgorithm constants are not matched. Rows mix classes, methods and
 # constants, so the first name is not a canonical spelling; messages use the name as written.
-# Not covered yet (#150): KeyTemplates.get("ECDSA_P256") strings, statically imported constants used
-# bare, the subtle classes (new Ed25519Sign(...)) and the proto enums.
+# A constant statically imported and used bare is matched too, resolved to its field. Not covered
+# yet (#150): KeyTemplates.get("ECDSA_P256") strings, the subtle classes (new Ed25519Sign(...)) and
+# the proto enums.
 TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363
 TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput
 TINK_SIGNATURE	VULNERABLE	RSA	SIGNATURE	RsaSsaPkcs1Parameters,RsaSsaPkcs1SignKeyManager,createRsaSsaPkcs1KeyTemplate,RSA_SSA_PKCS1_3072_SHA256_F4,RSA_SSA_PKCS1_3072_SHA256_F4_WITHOUT_PREFIX,RSA_SSA_PKCS1_4096_SHA512_F4
@@ -441,7 +442,8 @@ TINK_HYBRID	POST_QUANTUM	ML_KEM	-	X_WING,HPKE_XWING_HKDF_SHA256_CHACHA20_POLY130
 # BaseBuilder.DEFAULT_KEX_PREFERENCE leads with sntrup761x25519 and mlkem768x25519, both run through
 # Bouncy Castle. SSHD has no post-quantum signature. Not covered yet (#150): KeyPairProvider.SSH_RSA
 # and the other key type strings, lists parsed from strings
-# (BuiltinDHFactories.parseDHFactoriesList("...")), statically imported constants used bare.
+# (BuiltinDHFactories.parseDHFactoriesList("...")). A constant statically imported and used bare is
+# matched like a qualified one.
 SSH_KEX	VULNERABLE	DH	KEY_ESTABLISHMENT	dhg14,dhg1,dhg14_256,dhg15_512,dhg16_512,dhg17_512,dhg18_512,dhgex,dhgex256
 SSH_KEX	VULNERABLE	EC	KEY_ESTABLISHMENT	ecdhp256,ecdhp384,ecdhp521
 SSH_KEX	VULNERABLE	XDH	KEY_ESTABLISHMENT	curve25519,curve25519_libssh,curve448
@@ -464,8 +466,8 @@ SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519
 # or X448; singletonRSAKey, compositeRSAKey: RSA), so they go to key establishment, the urgent use;
 # signOnlyKey makes an Ed25519 key. AEDH (23) and AEDSA (24) are reserved ids with no algorithm and
 # stay unclassified. Not covered yet (#150): ids compared or read at run time (deliberately: that
-# chooses nothing), ids as integer literals, in locals or statically imported, the
-# JcaPGPKeyConverter/BcPGPKeyConverter.getPGPPublicKey(int, ...) and
+# chooses nothing), ids as integer literals (a constructor's first integer may be the key version),
+# the JcaPGPKeyConverter/BcPGPKeyConverter.getPGPPublicKey(int, ...) and
 # OpenPGPImplementation.pgpContentSignerBuilder(int, int) ids, the default generatePrimaryKey(),
 # generateEncryptionSubkey(), generateSigningSubkey(), addSigningSubkey() and addEncryptionSubkey()
 # callbacks, and PGPainless.
