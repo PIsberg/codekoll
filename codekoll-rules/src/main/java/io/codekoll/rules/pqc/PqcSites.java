@@ -656,11 +656,7 @@ final class PqcSites {
       return matchOpenPgpCreation(path, creation, isOneOf(simpleName, PGP_SIGNER_BUILDERS), ctx);
     }
     if (simpleName.contentEquals("SSLParameters")) {
-      // new SSLParameters(cipherSuites, protocols)
-      return creation.getArguments().size() == 2 && SSL_PARAMETERS.equals(
-              ctx.qualifiedNameOf(ctx.typeOf(path)))
-          ? protocols(creation, constantArray(new TreePath(path, creation.getArguments().get(1)), ctx))
-          : Optional.empty();
+      return matchSslParameters(path, creation, ctx);
     }
     if (!isOneOf(simpleName, SPEC_SIMPLE_NAMES)) {
       return matchLibraryClass(path, creation, simpleName, ctx);
@@ -683,6 +679,62 @@ final class PqcSites {
     }
     return Optional.of(new Request(creation, RequestType.PARAMETER_SPEC,
         List.of(new Named(written, family))));
+  }
+
+  /**
+   * {@code new SSLParameters(cipherSuites)} and {@code new SSLParameters(cipherSuites, protocols)}.
+   * A site is one request, so the two-argument form reports its protocol list when that leaves out
+   * TLSv1.3 (CK-PQC-KEY-EXCHANGE then names the suites in the same message, see
+   * {@link #constructorSuites}), and its suites otherwise.
+   */
+  private static Optional<Request> matchSslParameters(TreePath path, NewClassTree creation,
+      RuleContext ctx) {
+    List<? extends ExpressionTree> arguments = creation.getArguments();
+    if (arguments.isEmpty() || arguments.size() > 2
+        || !SSL_PARAMETERS.equals(ctx.qualifiedNameOf(ctx.typeOf(path)))) {
+      return Optional.empty();
+    }
+    List<String> protocolNames = arguments.size() == 2
+        ? constantArray(new TreePath(path, arguments.get(1)), ctx)
+        : List.of();
+    if (protocolNames.stream().anyMatch(name -> name.regionMatches(true, 0, "DTLS", 0, 4))) {
+      // DTLS has no TLS 1.3 suites to move to (a DTLS engine with only TLS_AES_* fails to start).
+      return Optional.empty();
+    }
+    Optional<Request> protocols = protocols(creation, protocolNames);
+    return protocols.isPresent()
+        ? protocols
+        : request(creation, RequestType.TLS_CIPHER_SUITE, constructorSuites(path, ctx));
+  }
+
+  /**
+   * The constant cipher suites of the {@code new SSLParameters(cipherSuites, ...)} at {@code path},
+   * or an empty list for any other site.
+   */
+  static List<String> constructorSuites(TreePath path, RuleContext ctx) {
+    return sslParametersSuites(path)
+        .map(suites -> stringArray(suites, ctx))
+        .orElse(List.of());
+  }
+
+  /**
+   * Whether every suite of the {@code new SSLParameters(cipherSuites, ...)} at {@code path} is a
+   * constant, so that a missing TLS 1.3 suite is really missing.
+   */
+  static boolean constructorSuitesComplete(TreePath path, RuleContext ctx) {
+    return sslParametersSuites(path)
+        .map(suites -> !constantArray(suites, ctx).isEmpty())
+        .orElse(false);
+  }
+
+  private static Optional<TreePath> sslParametersSuites(TreePath path) {
+    if (!(path.getLeaf() instanceof NewClassTree creation) || creation.getArguments().isEmpty()) {
+      return Optional.empty();
+    }
+    @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
+    return simpleName != null && simpleName.contentEquals("SSLParameters")
+        ? Optional.of(new TreePath(path, creation.getArguments().get(0)))
+        : Optional.empty();
   }
 
   /**

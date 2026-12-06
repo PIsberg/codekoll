@@ -21,7 +21,7 @@ The platform API a site calls. Drives which catalog section applies and which ru
 | `ALGORITHM_PARAMETER_GENERATOR` | `AlgorithmParameterGenerator.getInstance` | CK-PQC-KEY-MATERIAL |
 | `PARAMETER_SPEC` | parameter-spec constructors and `NamedParameterSpec` constants | CK-PQC-KEY-MATERIAL |
 | `TLS_NAMED_GROUP` | `SSLParameters.setNamedGroups`, property `jdk.tls.namedGroups` | CK-PQC-KEY-EXCHANGE |
-| `TLS_CIPHER_SUITE` | `setCipherSuites`, `setEnabledCipherSuites` | CK-PQC-KEY-EXCHANGE |
+| `TLS_CIPHER_SUITE` | `setCipherSuites`, `setEnabledCipherSuites`, the first argument of `new SSLParameters(cipherSuites[, protocols])` (#155) | CK-PQC-KEY-EXCHANGE |
 | `TLS_SIGNATURE_SCHEME` | `SSLParameters.setSignatureSchemes`, properties `jdk.tls.{client,server}.SignatureSchemes` | CK-PQC-SIGNATURE |
 | `XML_SIGNATURE_METHOD` | `XMLSignatureFactory.newSignatureMethod` | CK-PQC-SIGNATURE |
 

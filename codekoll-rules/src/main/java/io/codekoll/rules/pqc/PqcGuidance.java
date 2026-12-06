@@ -118,6 +118,41 @@ final class PqcGuidance {
   }
 
   /**
+   * Advice for {@code new SSLParameters(suites, protocols)} whose protocol list leaves out TLSv1.3,
+   * naming the TLS 1.2 suites passed with it. JSSE drops an enabled protocol that no enabled suite
+   * can run (HandshakeContext.getActiveProtocols, JDK 25), so a suite list without a TLS 1.3 suite
+   * keeps TLS 1.3 off even once TLSv1.3 is added. {@code complete}: every suite is a constant, so a
+   * missing TLS 1.3 suite is really missing. TLS 1.3 suites are the five TLS_AES_* and
+   * TLS_CHACHA20_* names; the catalog classifies them as not asymmetric, like the SCSV and PSK ones,
+   * so it cannot tell them apart.
+   */
+  static String tlsProtocolsWithSuites(List<String> protocols, List<String> suites, boolean complete) {
+    List<String> classical = suites.stream()
+        .filter(suite -> PqcCatalog.classify(RequestType.TLS_CIPHER_SUITE, suite)
+            .filter(Classification.Vulnerable.class::isInstance).isPresent())
+        .toList();
+    boolean needsTls13Suite = complete && !suites.isEmpty() && suites.stream()
+        .noneMatch(suite -> suite.startsWith("TLS_AES_") || suite.startsWith("TLS_CHACHA20_"));
+    String written = String.join(", ", protocols);
+    StringBuilder message = new StringBuilder("The protocol list ").append(written)
+        .append(" leaves out TLSv1.3, and every post-quantum TLS group, ").append(HYBRID_GROUP)
+        .append(" included, needs TLS 1.3: the key exchange stays classical and recorded traffic can be "
+            + "decrypted later.");
+    if (!classical.isEmpty()) {
+      message.append(" The suite").append(classical.size() == 1 ? " " : "s ")
+          .append(String.join(", ", classical)).append(" passed with it ")
+          .append(classical.size() == 1 ? "is" : "are").append(" TLS 1.2 only, with classical key exchange.");
+    }
+    message.append(" Add TLSv1.3 to the protocol list");
+    if (needsTls13Suite) {
+      message.append(", and add a TLS 1.3 suite (TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256) to the "
+          + "suite list, since JSSE turns off a protocol that no enabled suite can run");
+    }
+    return message.append(": ").append(HYBRID_JDKS).append(" then negotiate ").append(HYBRID_GROUP)
+        .append(" by default, and a named-group list set elsewhere must lead with it.").toString();
+  }
+
+  /**
    * Advice for a TLS group list that names a post-quantum group behind classical ones. In handshakes
    * on Temurin 25.0.5 and Oracle 27.0.1 a client list of {@code x25519, X25519MLKEM768} negotiated
    * x25519 with a server that prefers the hybrid group, and a server list in that order negotiated

@@ -682,6 +682,68 @@ class PqcKeyExchangeRuleTest {
   }
 
   /**
+   * {@code new SSLParameters(cipherSuites)} and {@code new SSLParameters(cipherSuites, protocols)}
+   * take a suite list as setCipherSuites does (#155). The two-argument form is one finding: its
+   * protocol list when that leaves out TLSv1.3, naming the classical suites too, else its suites.
+   */
+  @Test
+  void flagsCipherSuitesPassedToTheSslParametersConstructor() {
+    String source = """
+        import javax.net.ssl.SSLParameters;
+        class P155 {
+          private static final String[] LEGACY = {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"};
+          private static final String[] MIXED = {"TLS_AES_128_GCM_SHA256", "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"};
+          private static final String ECDHE = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256";
+          private static final String[] TWO = {ECDHE, "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"};
+          private static final String[] SCSV = {"TLS_EMPTY_RENEGOTIATION_INFO_SCSV"};
+          private static final String[] TLS12 = {"TLSv1.2"};
+          void m(String[] fromConfig, String configured) {
+            new SSLParameters(new String[] {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(LEGACY, new String[] {"TLSv1.3", "TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(LEGACY, new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(MIXED, new String[] {"TLSv1.2"}); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(new String[] {ECDHE, configured}, TLS12); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(SCSV, TLS12); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(TWO, TLS12); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(LEGACY, fromConfig); // :: CK-PQC-KEY-EXCHANGE
+            new SSLParameters(LEGACY, new String[] {"DTLSv1.2"});
+            new SSLParameters(LEGACY, new String[] {"DTLSv1.2", "DTLSv1.0"});
+            new SSLParameters((String[]) null);
+            new SSLParameters(new String[] {"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"});
+            new SSLParameters(new String[] {"TLS_AES_128_GCM_SHA256"}, new String[] {"TLSv1.3"});
+            new SSLParameters(fromConfig);
+            new SSLParameters(fromConfig, new String[] {"TLSv1.3"});
+            new SSLParameters();
+          }
+        }
+        """;
+    RuleTestHarness.assertFixture(rule, "P155", source);
+    List<String> messages = RuleTestHarness.run(rule, "P155", source).findings().stream()
+        .map(Finding::message)
+        .toList();
+    assertTrue(messages.get(0).startsWith("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS 1.2 key exchange"),
+        messages.get(0));
+    assertTrue(messages.get(1).startsWith("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS 1.2 key exchange"),
+        messages.get(1));
+    assertTrue(messages.get(2).startsWith("The protocol list TLSv1.2 leaves out TLSv1.3")
+        && messages.get(2).contains("The suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 passed with it is TLS 1.2")
+        && messages.get(2).contains("add a TLS 1.3 suite"), messages.get(2));
+    assertTrue(messages.get(3).contains("TLS_DHE_RSA_WITH_AES_256_GCM_SHA384 passed with it is TLS 1.2")
+        && !messages.get(3).contains("add a TLS 1.3 suite"), messages.get(3));
+    // A suite list with a non-constant entry may hold the TLS 1.3 suite: no claim that it lacks one.
+    assertTrue(messages.get(4).startsWith("The protocol list TLSv1.2 leaves out TLSv1.3")
+        && !messages.get(4).contains("add a TLS 1.3 suite"), messages.get(4));
+    // No classical suite to name, but still no TLS 1.3 suite to run.
+    assertTrue(!messages.get(5).contains("passed with it") && messages.get(5).contains("add a TLS 1.3 suite"),
+        messages.get(5));
+    assertTrue(messages.get(6).contains("The suites TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, "
+        + "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384 passed with it are TLS 1.2"), messages.get(6));
+    assertTrue(messages.get(7).startsWith("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS 1.2 key exchange"),
+        messages.get(7));
+    assertEquals(8, messages.size(), messages::toString);
+  }
+
+  /**
    * A TLS list that names a post-quantum group or TLSv1.3 configures the connection, not this
    * method's own key agreement: it does not make a KeyAgreement or KEM next to it hybrid.
    */

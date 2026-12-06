@@ -193,6 +193,11 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         if (request.type() == RequestType.SSH_KEX_LIST) {
           return sshKexListMessage(request, ctx);
         }
+        if (request.type() == RequestType.TLS_PROTOCOL && request.tree() instanceof NewClassTree) {
+          return PqcGuidance.tlsProtocolsWithSuites(request.vulnerableNames(),
+              PqcSites.constructorSuites(getCurrentPath(), ctx),
+              PqcSites.constructorSuitesComplete(getCurrentPath(), ctx));
+        }
         Optional<String> postQuantum = request.type() == RequestType.TLS_NAMED_GROUP
             ? request.firstPostQuantum(Family.ML_KEM)
             : Optional.empty();
