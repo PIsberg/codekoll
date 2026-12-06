@@ -16,8 +16,10 @@ import org.junit.jupiter.api.Test;
  * Google Tink 1.24.0's subtle key generation and raw agreement helpers (#150), read with javap:
  * {@code EllipticCurves.generateKeyPair(CurveType.NIST_P256)}, {@code X25519.generatePrivateKey()},
  * {@code Ed25519Sign.KeyPair.newKeyPair()} and the two {@code computeSharedSecret} methods choose a
- * classical algorithm without any Tink parameters class, so each is the JCA request it stands for. The
- * stand-ins carry Tink's package, which the matcher requires.
+ * classical algorithm without any Tink parameters class, so each is the JCA request it stands for:
+ * {@code EllipticCurves.getEcPublicKey}/{@code getEcPrivateKey} load a key as a key factory does, and
+ * {@code getNistP256Params()}/{@code getCurveSpec(...)} describe one like {@code new ECParameterSpec}.
+ * The stand-ins carry Tink's package, which the matcher requires.
  */
 class PqcTinkKeyHelpersTest {
 
@@ -28,6 +30,12 @@ class PqcTinkKeyHelpersTest {
         static final class EllipticCurves {
           enum CurveType { NIST_P256 }
           static Object generateKeyPair(CurveType curve) { return null; }
+          static Object getNistP256Params() { return null; }
+          static Object getNistP384Params() { return null; }
+          static Object getNistP521Params() { return null; }
+          static Object getCurveSpec(CurveType curve) { return null; }
+          static Object getEcPublicKey(byte[] encoded) { return null; }
+          static Object getEcPrivateKey(CurveType curve, byte[] encoded) { return null; }
           static byte[] computeSharedSecret(Object privateKey, Object publicKey) { return null; }
         }
         static final class X25519 {
@@ -61,6 +69,8 @@ class PqcTinkKeyHelpersTest {
           Ed25519Sign.KeyPair.newKeyPair(); // key
           Ed25519Sign.KeyPair.newKeyPairFromSeed(secret); // key
           generatePrivateKey(); // key
+          EllipticCurves.getEcPublicKey(secret); // key
+          EllipticCurves.getEcPrivateKey(EllipticCurves.CurveType.NIST_P256, secret); // key
           X25519.publicFromPrivate(secret);
           Other.generatePrivateKey();
           Other.computeSharedSecret(secret, peer);
@@ -68,6 +78,19 @@ class PqcTinkKeyHelpersTest {
         }
         void instanceAgreement(HybridInternal.X25519 x25519, byte[] secret, byte[] peer) {
           x25519.computeSharedSecret(secret, peer);
+        }
+        void curveParametersAlone() throws Exception {
+          EllipticCurves.getNistP256Params(); // key
+          EllipticCurves.getNistP384Params(); // key
+          EllipticCurves.getNistP521Params(); // key
+          EllipticCurves.getCurveSpec(EllipticCurves.CurveType.NIST_P256); // key
+        }
+        void curveParametersBesideGeneration() throws Exception {
+          EllipticCurves.getNistP256Params();
+          EllipticCurves.getNistP384Params();
+          EllipticCurves.getNistP521Params();
+          EllipticCurves.getCurveSpec(EllipticCurves.CurveType.NIST_P256);
+          EllipticCurves.generateKeyPair(EllipticCurves.CurveType.NIST_P256); // key
         }
         void castBesideGeneration() throws Exception {
           Object pair = EllipticCurves.generateKeyPair(EllipticCurves.CurveType.NIST_P256); // key
@@ -94,6 +117,9 @@ class PqcTinkKeyHelpersTest {
     assertTrue(key.get(0).startsWith("EC "), key.get(0));
     assertTrue(key.get(1).startsWith("X25519 "), key.get(1));
     assertTrue(key.get(2).startsWith("Ed25519 "), key.get(2));
+    assertTrue(key.get(3).startsWith("Ed25519 "), key.get(3));
+    assertTrue(key.get(5).startsWith("EC "), key.get(5));
+    assertTrue(key.get(7).startsWith("EC "), key.get(7));
     assertTrue(kex.get(0).startsWith("ECDH "), kex.get(0));
     assertTrue(kex.get(1).startsWith("X25519 "), kex.get(1));
   }

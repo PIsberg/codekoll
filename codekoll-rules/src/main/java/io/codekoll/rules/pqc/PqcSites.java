@@ -202,19 +202,29 @@ final class PqcSites {
    * Google Tink's subtle key generation and raw agreement helpers (1.24.0, read with javap), by owner
    * and method, with the JCA request each stands for: they choose a classical algorithm without any
    * Tink parameters class, and the JCA request's classification and advice fit them.
-   * {@code Ed25519Sign.KeyPair.newKeyPairFromSeed} loads a key from its seed, the private key, so it is
-   * a key factory request; {@code X25519.publicFromPrivate} only derives the public half of a key
-   * already reported, so it is not listed.
+   * {@code Ed25519Sign.KeyPair.newKeyPairFromSeed} loads a key from its seed, the private key, and
+   * {@code EllipticCurves.getEcPublicKey}/{@code getEcPrivateKey} load an EC key from its encoding, so
+   * they are key factory requests; {@code getNistP256Params()} and {@code getCurveSpec(curve)} return an
+   * {@code ECParameterSpec}, so they are the parameter specification it is, exempt beside a generation of
+   * the same family; {@code X25519.publicFromPrivate} only derives the public half of a key already
+   * reported, and {@code pointDecode}/{@code pointEncode} only convert a point of a curve already chosen,
+   * so they are not listed.
    */
-  private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.of(
-      "EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC"),
-      "EllipticCurves.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "ECDH"),
-      "X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519"),
-      "X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519"),
-      "Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519"),
-      "Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519"));
-  private static final List<String> TINK_KEY_HELPER_METHODS = List.of("generateKeyPair", "computeSharedSecret",
-      "generatePrivateKey", "newKeyPair", "newKeyPairFromSeed");
+  private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.ofEntries(
+      Map.entry("EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC")),
+      Map.entry("EllipticCurves.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "ECDH")),
+      Map.entry("EllipticCurves.getEcPublicKey", Map.entry(RequestType.KEY_FACTORY, "EC")),
+      Map.entry("EllipticCurves.getEcPrivateKey", Map.entry(RequestType.KEY_FACTORY, "EC")),
+      Map.entry("EllipticCurves.getNistP256Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getNistP384Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getNistP521Params", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("EllipticCurves.getCurveSpec", Map.entry(RequestType.PARAMETER_SPEC, "EC")),
+      Map.entry("X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519")),
+      Map.entry("X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519")),
+      Map.entry("Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519")),
+      Map.entry("Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519")));
+  private static final List<String> TINK_KEY_HELPER_METHODS = TINK_KEY_HELPERS.keySet().stream()
+      .map(helper -> helper.substring(helper.lastIndexOf('.') + 1)).distinct().toList();
 
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
@@ -1685,7 +1695,10 @@ final class PqcSites {
       return Optional.empty();
     }
     String name = jca.getValue();
-    return PqcCatalog.classify(jca.getKey(), name)
+    // A curve's parameters describe a key like new ECParameterSpec; the catalog lists EC parameters
+    // under AlgorithmParameters.
+    RequestType lookup = jca.getKey() == RequestType.PARAMETER_SPEC ? RequestType.ALGORITHM_PARAMETERS : jca.getKey();
+    return PqcCatalog.classify(lookup, name)
         .map(found -> new Request(call, jca.getKey(), List.of(new Named(name, found))));
   }
 
