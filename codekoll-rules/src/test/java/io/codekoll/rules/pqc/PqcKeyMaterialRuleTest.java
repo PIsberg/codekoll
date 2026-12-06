@@ -237,4 +237,20 @@ class PqcKeyMaterialRuleTest {
         }
         """);
   }
+
+  /** Bouncy Castle 1.87's PSS parameters, spelled like PSS signatures (#150). */
+  @Test
+  void reportsBouncyCastlePssParameterNames() {
+    RuleTestHarness.assertFixture(rule, "BCAP1", """
+        import java.security.AlgorithmParameters;
+        class BCAP1 {
+          void m() throws Exception {
+            AlgorithmParameters.getInstance("SHA256WITHRSAANDMGF1", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("RSAPSS", "BC"); // :: CK-PQC-KEY-MATERIAL
+            AlgorithmParameters.getInstance("IES", "BC");
+          }
+        }
+        """);
+  }
+
 }

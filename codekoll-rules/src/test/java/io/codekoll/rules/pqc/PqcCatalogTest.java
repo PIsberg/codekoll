@@ -122,6 +122,70 @@ class PqcCatalogTest {
     }
   }
 
+  /**
+   * Bouncy Castle 1.87's key agreements with a KDF, IES ciphers and PSS parameter names, read with javap
+   * from its DH, EC, EdEC and RSA Mappings classes (#150).
+   */
+  @Test
+  void bouncyCastleAgreementCipherAndParameterNamesClassify() {
+    Map<String, Family> agreements = new LinkedHashMap<>();
+    agreements.put("ECDHWITHSHA256KDF", Family.EC);
+    agreements.put("ECDHWITHSHA384HKDF", Family.EC);
+    agreements.put("ECKAEGWITHSHA256KDF", Family.EC);
+    agreements.put("DHWITHSHA256KDF", Family.DH);
+    agreements.put("DHUWITHSHA1CKDF", Family.DH);
+    agreements.put("MQVWITHSHA256KDF", Family.DH);
+    agreements.put("X25519WITHSHA256CKDF", Family.XDH);
+    agreements.put("X25519UWITHSHA256KDF", Family.XDH);
+    agreements.put("X448withSHA512HKDF", Family.XDH);
+    agreements.put("XDHwithSHA256HKDF", Family.XDH);
+    agreements.put("X448UWITHSHA512KDF", Family.XDH);
+    agreements.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.KEY_AGREEMENT, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.KEY_ESTABLISHMENT, entry.role(), name);
+      assertEquals(name, entry.canonicalName(), name);
+    });
+    // The agreement part matches exactly, the tail must be a KDF, and a post-quantum name anywhere
+    // leaves the name unclassified, as the signature grammar does.
+    for (String unknown : List.of("FOOWITHSHA256KDF", "ECDHWITH", "NH", "DHXWITHSHA256KDF", "X25519WITHMLKEM768",
+        "ECDHWITHSHA256KDFANDMLKEM768", "ECDHWITHSHA256", "X25519WITHML-KEM-768KDF")) {
+      assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, unknown).isEmpty(), unknown);
+    }
+    // Like the signature grammar, the completeness gate does not see the agreement one.
+    assertTrue(PqcCatalog.classifyListed(RequestType.KEY_AGREEMENT, "ECDHWITHSHA256KDF").isEmpty());
+
+    Map<String, Family> ciphers = new LinkedHashMap<>();
+    ciphers.put("IES", Family.DH);
+    ciphers.put("IESWITHAES-CBC", Family.DH);
+    ciphers.put("IESwithAES-CBC", Family.DH);
+    ciphers.put("IESWITHDESEDE-CBC", Family.DH);
+    ciphers.put("DHIESwithAES-CBC", Family.DH);
+    ciphers.put("XIES", Family.XDH);
+    ciphers.put("XIESwithSHA256andAES-CBC", Family.XDH);
+    ciphers.put("RSA-KTS-KEM-KWS", Family.RSA);
+    ciphers.put("ETSIKEMWITHSHA256", Family.EC);
+    ciphers.forEach((name, family) -> {
+      Vulnerable entry = vulnerable(RequestType.CIPHER, name);
+      assertEquals(family, entry.family(), name);
+      assertEquals(Role.KEY_ESTABLISHMENT, entry.role(), name);
+    });
+    for (String unknown : List.of("BIKE", "HQC128", "XWING")) {
+      assertTrue(PqcCatalog.classify(RequestType.CIPHER, unknown).isEmpty(), unknown);
+    }
+
+    for (String name : List.of("SHA256WITHRSAANDMGF1", "NONEWITHRSAPSS", "SHA256withRSA/PSS", "RSAPSS", "RAWRSAPSS")) {
+      Vulnerable entry = vulnerable(RequestType.ALGORITHM_PARAMETERS, name);
+      assertEquals(Family.RSASSA_PSS, entry.family(), name);
+      assertEquals(Role.SIGNATURE, entry.role(), name);
+    }
+    // Only PSS parameters take the signature grammar's verdict; IES parameters are shared by the DH,
+    // EC and XDH IES ciphers, so no one family fits.
+    for (String unknown : List.of("SHA256WITHECDSA", "SHA256withRSA", "IES")) {
+      assertTrue(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, unknown).isEmpty(), unknown);
+    }
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {

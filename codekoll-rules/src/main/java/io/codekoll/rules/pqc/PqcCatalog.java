@@ -30,8 +30,9 @@ import java.util.Set;
  * written by hand from the libraries' jars.
  * Symmetric and post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
  * families need no entry. Classical families only a third-party provider registers are recognised by
- * token ({@code ECIES}, {@code SM2}), and third-party signature spellings ({@code SHA256withRSA/PSS})
- * by their signature part. A name that is none of these is unclassified, which
+ * token ({@code ECIES}, {@code SM2}), third-party signature and PSS parameter spellings
+ * ({@code SHA256withRSA/PSS}) by their signature part, and Bouncy Castle's KDF key agreements
+ * ({@code ECDHWITHSHA256KDF}) by their agreement part. A name that is none of these is unclassified, which
  * {@code PqcCatalogCompletenessTest} turns into a build failure for every name the running JDK
  * exposes.
  */
@@ -72,6 +73,11 @@ final class PqcCatalog {
    */
   private static final List<Map.Entry<String, Family>> PROVIDER_TOKENS = List.of(
       Map.entry("ECIES", Family.EC),
+      // Bouncy Castle 1.87's DH and X25519/X448 IES ciphers, its EC-based ETSI KEM and RSA-KEM cipher.
+      Map.entry("DHIES", Family.DH),
+      Map.entry("XIES", Family.XDH),
+      Map.entry("ETSIKEM", Family.EC),
+      Map.entry("RSA-KTS-KEM", Family.RSA),
       Map.entry("ECMQV", Family.EC),
       Map.entry("ECCDH", Family.EC),
       Map.entry("ECDHC", Family.EC),
@@ -119,6 +125,18 @@ final class PqcCatalog {
       Map.entry("1.2.840.10045.", Family.EC),
       Map.entry("1.2.840.10040.4.", Family.DSA));
 
+  /**
+   * The agreement part of Bouncy Castle 1.87's agreement + {@code WITH} + KDF key agreement names
+   * ({@code ECDHWITHSHA256KDF}, {@code DHUWITHSHA1CKDF}, {@code X25519withSHA256HKDF}; read with javap
+   * from its DH, EC and EdEC Mappings), matched exactly: the unified ({@code U}) and MQV variants are the
+   * same families. {@code ECCDH} and {@code ECMQV} names are tokens already.
+   */
+  private static final Map<String, Family> AGREEMENT_PARTS = Map.ofEntries(
+      Map.entry("DH", Family.DH), Map.entry("DHU", Family.DH), Map.entry("MQV", Family.DH),
+      Map.entry("ECDH", Family.EC), Map.entry("ECKAEG", Family.EC),
+      Map.entry("X25519", Family.XDH), Map.entry("X25519U", Family.XDH), Map.entry("X448", Family.XDH),
+      Map.entry("X448U", Family.XDH), Map.entry("XDH", Family.XDH));
+
   private static final Map<String, Family> SUITE_KEY_EXCHANGE = Map.of("RSA", Family.RSA,
       "DH", Family.DH, "DHE", Family.DH, "ECDH", Family.EC, "ECDHE", Family.EC);
 
@@ -146,9 +164,10 @@ final class PqcCatalog {
   }
 
   /**
-   * {@link #classify} without the provider signature spelling grammar: what the catalog's rows,
-   * prefixes and tokens alone say. {@code PqcCatalogCompletenessTest} checks the JDK's names with it,
-   * so a new JDK signature name still needs a row rather than passing through the grammar.
+   * {@link #classify} without the provider spelling grammars (signature, PSS parameters, KDF key
+   * agreement): what the catalog's rows, prefixes and tokens alone say.
+   * {@code PqcCatalogCompletenessTest} checks the JDK's names with it, so a new JDK name still needs a
+   * row rather than passing through a grammar.
    */
   static Optional<Classification> classifyListed(RequestType type, String name) {
     return classify(type, name, false);
@@ -176,6 +195,22 @@ final class PqcCatalog {
       }
       if (spellings && type == RequestType.SIGNATURE) {
         Optional<Classification> spelling = classifySignatureSpelling(key, name.trim());
+        if (spelling.isPresent()) {
+          return spelling;
+        }
+      }
+      if (spellings && type == RequestType.ALGORITHM_PARAMETERS) {
+        // Bouncy Castle names its PSS parameters like PSS signatures (SHA256WITHRSAANDMGF1); no other
+        // signature spelling names parameters, so only a PSS or post-quantum verdict counts.
+        Optional<Classification> spelling = classifySignatureSpelling(key, name.trim())
+            .filter(found -> found instanceof PostQuantum
+                || found instanceof Vulnerable vulnerable && vulnerable.family() == Family.RSASSA_PSS);
+        if (spelling.isPresent()) {
+          return spelling;
+        }
+      }
+      if (spellings && type == RequestType.KEY_AGREEMENT) {
+        Optional<Classification> spelling = classifyAgreementSpelling(key, name.trim());
         if (spelling.isPresent()) {
           return spelling;
         }
@@ -246,6 +281,23 @@ final class PqcCatalog {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Bouncy Castle's agreement + {@code WITH} + KDF name: the agreement part matches
+   * {@link #AGREEMENT_PARTS} exactly and the rest ends in {@code KDF} ({@code KDF}, {@code CKDF},
+   * {@code HKDF}). A name that also names a post-quantum algorithm is a composite, not a classical
+   * agreement, and stays unclassified.
+   */
+  private static Optional<Classification> classifyAgreementSpelling(String key, String name) {
+    int with = key.indexOf("WITH");
+    if (with <= 0 || !key.endsWith("KDF") || with + "WITH".length() >= key.length()
+        || POST_QUANTUM_PREFIXES.keySet().stream().anyMatch(key::contains)) {
+      return Optional.empty();
+    }
+    Family family = AGREEMENT_PARTS.get(key.substring(0, with));
+    return family == null ? Optional.empty()
+        : Optional.of(providerEntry(RequestType.KEY_AGREEMENT, family, name));
   }
 
   /** Role follows the request type, as it does for the JDK's own names. */

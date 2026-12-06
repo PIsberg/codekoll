@@ -1016,4 +1016,26 @@ class PqcKeyExchangeRuleTest {
     assertEquals(List.of(PqcGuidance.keyEstablishment(RequestType.KEM_CLASS, Family.RSA,
         List.of("RSAKEMGenerator"), true)), messages);
   }
+
+  /** Bouncy Castle 1.87's KDF key agreements and IES ciphers, read with javap (#150). */
+  @Test
+  void reportsBouncyCastleAgreementAndIesNames() {
+    RuleTestHarness.assertFixture(rule, "BCKA1", """
+        import javax.crypto.Cipher;
+        import javax.crypto.KeyAgreement;
+        class BCKA1 {
+          void m() throws Exception {
+            KeyAgreement.getInstance("ECDHWITHSHA256KDF", "BC"); // :: CK-PQC-KEY-EXCHANGE
+            Cipher.getInstance("XIESwithAES-CBC", "BC"); // :: CK-PQC-KEY-EXCHANGE
+            Cipher.getInstance("IES", "BC"); // :: CK-PQC-KEY-EXCHANGE
+            Cipher.getInstance("BIKE", "BC");
+          }
+          void hybrid() throws Exception {
+            KeyAgreement.getInstance("X25519WITHSHA256CKDF", "BC");
+            javax.crypto.KEM.getInstance("ML-KEM-768");
+          }
+        }
+        """);
+  }
+
 }

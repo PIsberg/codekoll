@@ -530,8 +530,8 @@ Design record: `specs/001-pqc-migration-scanner/`.
 
 Scope: names the JDK defines, plus classical families only a third-party provider registers,
 matched by token because those providers spell each family many ways (ECIES, ECMQV, ECCDH, ECDHC,
-PLAIN-ECDSA, SM2, GOST3410, ECGOST3410, ElGamal; verified against Bouncy Castle 1.83; DSTU 4145 and the
-hyphenated GOST-3410 spellings, against Bouncy Castle 1.87). Bouncy Castle 1.87's signature names with
+PLAIN-ECDSA, SM2, GOST3410, ECGOST3410, ElGamal; verified against Bouncy Castle 1.83; DSTU 4145, the
+hyphenated GOST-3410 spellings, DHIES, XIES, ETSIKEM and RSA-KTS-KEM, against Bouncy Castle 1.87). Bouncy Castle 1.87's signature names with
 no digest part (`ECDSA`, `DETECDSA`, `ECDDSA`, `DDSA`, `DETDSA`, `RSA`, `RAWRSA`, `RSAPSS`,
 `RAWRSAPSS`, `RAWRSASSA-PSS`) are catalog rows, as are its EC key pair generator and key factory
 names `ECDSA` and `ECDH`. Those providers'
@@ -558,9 +558,15 @@ them. Its signature part decides: RSA (RSASSA-PSS with PSS or an `AND` mask func
 `ANDMGF1` or `ANDSHAKE128`), ECDSA and its deterministic and CVC variants, ECNR, DSA, or a
 post-quantum prefix. A name whose parts are neither, or that names a post-quantum algorithm no part
 starts with (`SHA256WITHRSAANDMLDSA`), stays unclassified. The JDK completeness test checks without
-this grammar, so a new JDK signature name still needs a catalog row. Not yet: Bouncy Castle's
-`AlgorithmParameters` names `RSAPSS`, `RAWRSAPSS`, `NONEWITHRSAPSS` and `SHA256WITHRSAANDMGF1`, its
-KDF key agreements (`ECDHWITHSHA256KDF`), and its `IES` and `DHIES` ciphers.
+this grammar, so a new JDK signature name still needs a catalog row. The same grammar reads Bouncy Castle 1.87's
+`AlgorithmParameters` PSS names (`SHA256WITHRSAANDMGF1`, `NONEWITHRSAPSS`), with rows for `RSAPSS` and
+`RAWRSAPSS`. Its key agreement + `WITH` + KDF names (`ECDHWITHSHA256KDF`, `DHUWITHSHA1CKDF`,
+`MQVWITHSHA256KDF`, `X25519withSHA256HKDF`) are classified by their agreement part, matched exactly,
+the rest ending in `KDF` and no post-quantum name in it; its IES ciphers by row (`IES`) or token
+(`DHIES`, `XIES`), and its EC-based ETSI KEM and RSA-KEM ciphers by token (`ETSIKEM`,
+`RSA-KTS-KEM`); its post-quantum KEM ciphers (`BIKE`, `HQC`, `XWING`) stay unclassified. Not yet:
+`AlgorithmParameters` `IES` (shared by the DH, EC and XDH IES ciphers, so no one family fits),
+`ED25519` and `ED448`, and `KeyPairGenerator` names with a KDF (`ECDHWITHSHA1KDF`).
 
 ### 6.12 Pack `dead-code`
 
