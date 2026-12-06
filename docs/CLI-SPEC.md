@@ -20,8 +20,7 @@ document. Where this document and SPEC.md disagree on CLI surface, this document
 - **No silent under-reporting.** Today a missing dependency makes javac attribution fail, the
   file is recorded as *skipped*, and no rule runs on it. On a foreign repo this is the dominant
   failure mode, and until the §6 footer it looked identical to "clean". Attribution coverage
-  becomes a first-class, gate-able output (reported today; the gate, `--min-attribution`, is
-  still to come).
+  becomes a first-class, gate-able output (reported in the footer and gated by `--min-attribution` and `--strict`).
 - **Scale to a real repository.** Tens of thousands of files, multiple modules with *different*
   classpaths and *different* language levels, in bounded memory.
 - **Adoptable on legacy code.** A repository with 400 pre-existing findings must be able to gate
@@ -379,7 +378,7 @@ the registry. `--print-config` dumps the fully merged effective configuration wi
 of each value, which is the first thing to ask for in a bug report.
 
 **A key the schema defines but the current build does not act on is reported, not ignored.**
-`report.min-attribution` (Milestone 14), `report.baseline` (15), `resolve.timeout` (13) and
+`report.baseline` (15), `resolve.timeout` (13) and
 `rules.rule-path` (the second half of 12) all parse today and print a stderr note naming the
 milestone they arrive in. Accepting `baseline` in silence would tell a user their findings are
 being filtered against a file nothing reads.

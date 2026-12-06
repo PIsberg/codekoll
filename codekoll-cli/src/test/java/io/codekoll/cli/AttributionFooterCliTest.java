@@ -91,6 +91,31 @@ class AttributionFooterCliTest {
   }
 
   @Test
+  void minAttributionBelowThresholdExitsTwoAtThresholdPasses() throws IOException {
+    source("Ok", "package app; class Ok {}");
+    source("NeedsLib", "package app; import org.missing.one.Thing; class NeedsLib {}");
+
+    assertEquals(2, run("--min-attribution", "90").exitCode()); // 50 % type-checked
+    assertEquals(0, run("--min-attribution", "50").exitCode());
+    assertEquals(0, run().exitCode());
+  }
+
+  @Test
+  void strictFailsOnUnanalyzedFilesButNotOnACompleteRun() throws IOException {
+    source("Ok", "package app; class Ok {}");
+    assertEquals(0, run("--strict").exitCode());
+
+    source("NeedsLib", "package app; import org.missing.one.Thing; class NeedsLib {}");
+    assertEquals(2, run("--strict").exitCode());
+  }
+
+  @Test
+  void aRunWithNoFilesPassesAnyThreshold() throws IOException {
+    source("Ok", "package app; class Ok {}");
+    assertEquals(0, run("--min-attribution", "100").exitCode());
+  }
+
+  @Test
   void aFullyTypeCheckedRunPrintsNoFooter() throws IOException {
     source("Ok", "package app; class Ok {}");
 

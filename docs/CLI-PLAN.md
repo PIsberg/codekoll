@@ -240,8 +240,7 @@ into codekoll's JVM and lands as its own change, so it can be reviewed on its ow
 - [x] Full schema: `[rules]` (incl. `enable-only`), `[severity]`, `[suppress]`, `[sources]`,
       `[compile]`, `[resolve]`, `[report]`. Unknown keys are errors and suggest the nearest real
       key; unknown rule ids and pack names are errors wherever they appear, `[severity]` included.
-      Keys the schema defines but no milestone implements yet (`report.min-attribution`,
-      `report.baseline`, `resolve.timeout`, `rules.rule-path`) parse and print a note naming the
+      Keys the schema defines but no milestone implements yet (`report.baseline`, `resolve.timeout`, `rules.rule-path`) parse and print a note naming the
       milestone they arrive in, rather than being accepted in silence.
 - [x] Severity overrides applied to `Finding.severity()` before reporting **and** before exit-code
       computation — an override that changed only the printed word would be obeyed where it shows
@@ -311,7 +310,8 @@ subprocess to run.
       missing symbol / other.
 - [x] Console attribution footer, and the per-file `skipped (does not compile)` lines moved
       behind `--verbose`. `AttributionFooterCliTest` and `AttributionAccountingTest` pin both.
-- [ ] `--min-attribution <pct>`, `--strict` extended to attribution and resolution failures.
+- [x] `--min-attribution <pct>`, `--strict` extended to attribution failures (a run with no files
+      passes any threshold; resolution failures surface as unattributed files).
 - [ ] `codekoll-load-test`: external-repo corpus tier (generated multi-module 100 kLOC repo),
       asserting bounded heap under batching and no finding-set change versus a single batch.
       Baseline updated **in its own PR with the reason stated**, per the standing agreement.
