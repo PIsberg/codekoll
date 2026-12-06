@@ -64,7 +64,8 @@ public final class PqcSignatureRule extends AbstractRule {
   public String fix() {
     return "Sign with ML-DSA (FIPS 204, ML-DSA-65 by default); while verifiers differ, sign with both "
         + "algorithms (hybrid). ML-DSA is built into Java 24 and later "
-        + "(Signature.getInstance(\"ML-DSA-65\")); on older releases use Bouncy Castle PQC. For JWS, "
+        + "(Signature.getInstance(\"ML-DSA-65\")), JDK 17.0.21.1 and 21.0.13.1 also provide it by name, "
+        + "and elsewhere Bouncy Castle PQC does. For JWS, "
         + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for TLS and XML signatures the "
         + "migration waits on certificates and on the platform offering ML-DSA there.";
   }

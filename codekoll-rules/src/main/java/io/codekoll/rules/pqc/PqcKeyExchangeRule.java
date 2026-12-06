@@ -74,7 +74,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String fix() {
     return "Move key establishment to ML-KEM (FIPS 203, ML-KEM-768 by default) and run it hybrid with "
         + "the classical algorithm until every peer migrates. ML-KEM is built into Java 24 and later "
-        + "(KEM.getInstance(\"ML-KEM-768\")); on older releases use Bouncy Castle PQC. The finding "
+        + "(KEM.getInstance(\"ML-KEM-768\")), JDK 17.0.21.1 and 21.0.13.1 also provide it by name, and "
+        + "elsewhere Bouncy Castle PQC does. The finding "
         + "names the fix for its site: for TLS, list the hybrid group X25519MLKEM768 first (JDK 25.0.5+ "
         + "and 27+ offer it and enable it by default; the client's list order decides, and a JDK "
         + "without the group skips the name), prefer TLS 1.3 suites and keep TLSv1.3 in every "

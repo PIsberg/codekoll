@@ -12,8 +12,16 @@ class PqcGuidanceTest {
       "built into this project's Java platform (KEM.getInstance(\"ML-KEM-768\"))";
   private static final String BUILT_IN_DSA =
       "built into this project's Java platform (Signature.getInstance(\"ML-DSA-65\"))";
-  private static final String NOT_BUILT_IN =
-      "not built into this project's Java release: use Bouncy Castle PQC or target Java 24+";
+  /**
+   * Below release 24 the API lacks the constants, but JDK 17.0.21.1 and 21.0.13.1 register ML-KEM
+   * and ML-DSA by name (#149), so the advice says so in a sentence of its own.
+   */
+  private static final String NOT_BUILT_IN_DSA = " ML-DSA is not in the Java API this project targets "
+      + "(Java 24 added it), but JDK 17.0.21.1 and 21.0.13.1 provide it by name "
+      + "(Signature.getInstance(\"ML-DSA-65\")); on other JDKs use Bouncy Castle PQC or target Java 24+.";
+  private static final String NOT_BUILT_IN_KEM = " ML-KEM is not in the Java API this project targets "
+      + "(Java 24 added it), but JDK 17.0.21.1 and 21.0.13.1 provide it by name "
+      + "(KEM.getInstance(\"ML-KEM-768\")); on other JDKs use Bouncy Castle PQC or target Java 24+.";
 
   @Test
   void keyAgreementAsksForAHybridWithMlKem() {
@@ -22,7 +30,7 @@ class PqcGuidanceTest {
         + "secrets (hybrid) until every peer supports ML-KEM.",
         PqcGuidance.keyEstablishment(RequestType.KEY_AGREEMENT, Family.EC, List.of("ECDH"), true));
     assertTrue(PqcGuidance.keyEstablishment(RequestType.AGREEMENT_CLASS, Family.XDH,
-        List.of("X25519Agreement"), false).contains(NOT_BUILT_IN));
+        List.of("X25519Agreement"), false).endsWith("until every peer supports ML-KEM." + NOT_BUILT_IN_KEM));
   }
 
   @Test
@@ -96,8 +104,9 @@ class PqcGuidanceTest {
     assertEquals("SHA256withECDSA signatures are quantum-vulnerable: a future quantum computer can forge "
         + "them. Replace with ML-DSA (FIPS 204), " + BUILT_IN_DSA + "; sign with both while verifiers "
         + "migrate.", PqcGuidance.signature(RequestType.SIGNATURE, List.of("SHA256withECDSA"), true));
-    assertTrue(PqcGuidance.signature(RequestType.SIGNATURE, List.of("Ed25519"), false)
-        .contains(NOT_BUILT_IN));
+    assertEquals("Ed25519 signatures are quantum-vulnerable: a future quantum computer can forge them. "
+        + "Replace with ML-DSA (FIPS 204); sign with both while verifiers migrate." + NOT_BUILT_IN_DSA,
+        PqcGuidance.signature(RequestType.SIGNATURE, List.of("Ed25519"), false));
     assertTrue(PqcGuidance.signature(RequestType.TLS_SIGNATURE_SCHEME, List.of("ed25519"), true)
         .contains("ML-DSA certificates"));
     assertTrue(PqcGuidance.signature(RequestType.XML_SIGNATURE_METHOD, List.of("rsa-sha256"), true)
@@ -114,11 +123,16 @@ class PqcGuidanceTest {
         + "Plan its replacement with ML-KEM, " + BUILT_IN_KEM + ".",
         PqcGuidance.keyMaterial(List.of("X25519"), Role.KEY_ESTABLISHMENT, true));
     assertEquals("Ed448 key material is quantum-vulnerable (used for signatures). "
-        + "Plan its replacement with ML-DSA, " + NOT_BUILT_IN + ".",
+        + "Plan its replacement with ML-DSA." + NOT_BUILT_IN_DSA,
         PqcGuidance.keyMaterial(List.of("Ed448"), Role.SIGNATURE, false));
     assertEquals("EC key material is quantum-vulnerable (used for signatures or key establishment). "
         + "Plan its replacement with ML-KEM or ML-DSA, built into this project's Java platform "
         + "(KEM.getInstance(\"ML-KEM-768\"), Signature.getInstance(\"ML-DSA-65\")).",
         PqcGuidance.keyMaterial(List.of("EC"), Role.KEY_MATERIAL, true));
+    assertTrue(PqcGuidance.keyMaterial(List.of("EC"), Role.KEY_MATERIAL, false).endsWith(
+        "Plan its replacement with ML-KEM or ML-DSA. ML-KEM and ML-DSA are not in the Java API this "
+        + "project targets (Java 24 added them), but JDK 17.0.21.1 and 21.0.13.1 provide them by name "
+        + "(KEM.getInstance(\"ML-KEM-768\"), Signature.getInstance(\"ML-DSA-65\")); on other JDKs use "
+        + "Bouncy Castle PQC or target Java 24+."));
   }
 }

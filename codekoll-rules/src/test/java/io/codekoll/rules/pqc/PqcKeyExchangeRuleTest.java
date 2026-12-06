@@ -191,8 +191,9 @@ class PqcKeyExchangeRuleTest {
         """;
     String release21 = RuleTestHarness.run(rule, "R1", source, 21).findings().get(0).message();
     String release25 = RuleTestHarness.run(rule, "R1", source, 25).findings().get(0).message();
-    assertTrue(release21.contains(
-        "not built into this project's Java release: use Bouncy Castle PQC or target Java 24+"), release21);
+    assertTrue(release21.contains("ML-KEM is not in the Java API this project targets (Java 24 added "
+        + "it), but JDK 17.0.21.1 and 21.0.13.1 provide it by name (KEM.getInstance(\"ML-KEM-768\"))"),
+        release21);
     assertTrue(release25.contains("built into this project's Java platform"), release25);
   }
 

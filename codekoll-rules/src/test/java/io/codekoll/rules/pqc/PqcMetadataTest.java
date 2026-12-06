@@ -21,21 +21,21 @@ class PqcMetadataTest {
   void keyExchangeExplainsUrgencyAndTheHybridMigration() {
     Rule rule = new PqcKeyExchangeRule();
     mentions(rule.explanation(), "Shor", "recorded", "not a drop-in", "never rewrites");
-    mentions(rule.fix(), "ML-KEM", "hybrid", "Java 24", "Bouncy Castle");
+    mentions(rule.fix(), "ML-KEM", "hybrid", "Java 24", "17.0.21.1", "21.0.13.1", "Bouncy Castle");
   }
 
   @Test
   void signatureExplainsForgeryAndTheReplacement() {
     Rule rule = new PqcSignatureRule();
     mentions(rule.explanation(), "Shor", "forge", "not a drop-in", "never rewrites");
-    mentions(rule.fix(), "ML-DSA", "Java 24", "Bouncy Castle");
+    mentions(rule.fix(), "ML-DSA", "Java 24", "17.0.21.1", "21.0.13.1", "Bouncy Castle");
   }
 
   @Test
   void keyMaterialExplainsBothRoles() {
     Rule rule = new PqcKeyMaterialRule();
     mentions(rule.explanation(), "Shor", "recorded", "forged", "not a drop-in", "never rewrites");
-    mentions(rule.fix(), "ML-KEM", "ML-DSA", "hybrid", "Java 24", "Bouncy Castle");
+    mentions(rule.fix(), "ML-KEM", "ML-DSA", "hybrid", "Java 24", "17.0.21.1", "21.0.13.1", "Bouncy Castle");
   }
 
   @Test
