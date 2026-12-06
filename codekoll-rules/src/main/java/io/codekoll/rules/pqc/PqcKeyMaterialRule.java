@@ -1,6 +1,7 @@
 package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -123,6 +124,13 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       public Void visitMemberSelect(MemberSelectTree node, RuleContext ctx) {
         check(node, ctx);
         return super.visitMemberSelect(node, ctx);
+      }
+
+      @Override
+      public Void visitIdentifier(IdentifierTree node, RuleContext ctx) {
+        // A statically imported NamedParameterSpec.X25519.
+        check(node, ctx);
+        return super.visitIdentifier(node, ctx);
       }
 
       @Override

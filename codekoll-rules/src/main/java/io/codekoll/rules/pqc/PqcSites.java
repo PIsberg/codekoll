@@ -2,10 +2,12 @@ package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CaseTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ConstantCaseLabelTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
@@ -1177,11 +1179,13 @@ final class PqcSites {
   }
 
   /**
-   * A Tink or SSHD constant written without its owner, because it is statically imported
-   * ({@code ECDSA_P256}, {@code curve25519}). An identifier is resolved first: that is a lookup of
-   * the symbol javac already attached, and most identifiers stop at it (a local, a method, a type).
-   * Only a field whose owner has one of the constant types' simple names goes on to the owner's
-   * package check, so a same-named field of another class is never reported.
+   * A Tink, SSHD, JDK {@code NamedParameterSpec} or JOSE constant written without its owner, because it
+   * is statically imported ({@code ECDSA_P256}, {@code curve25519}, {@code X25519}, {@code ES256}). An
+   * identifier is resolved first: that is a lookup of the symbol javac already attached, and most
+   * identifiers stop at it (a local, a method, a type). Only a field whose owner is
+   * {@code NamedParameterSpec} itself, or one of Tink's or SSHD's constant types by simple name and
+   * package, or has a JOSE type's simple name (as the qualified form is matched, so a project type of
+   * that name can match; its own uses and case labels are not reported) goes on.
    */
   private static Optional<Request> matchBareConstant(TreePath path, IdentifierTree identifier,
       RuleContext ctx) {
@@ -1192,8 +1196,43 @@ final class PqcSites {
       return Optional.empty();
     }
     Name ownerName = owner.getSimpleName();
-    Optional<Request> tink = tinkConstant(path, identifier, ownerName, identifier.getName(), ctx);
-    return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, identifier.getName(), ctx);
+    Name field = identifier.getName();
+    if (owner.getQualifiedName().contentEquals(NAMED_PARAMETER_SPEC)) {
+      return namedSpecConstant(identifier, field.toString());
+    }
+    if (isOneOf(ownerName, JOSE_TYPES)) {
+      // Matched by simple name, so a project's own type of that name is possible: its own uses and
+      // a case label (which compares, never chooses) are not the client choosing an algorithm.
+      return isCaseLabel(path) || withinType(path, owner, ctx) ? Optional.empty()
+          : joseConstant(identifier, field.toString());
+    }
+    Optional<Request> tink = tinkConstant(path, identifier, ownerName, field, ctx);
+    return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, field, ctx);
+  }
+
+  /** Whether {@code path} is the name an import declaration imports. */
+  private static boolean inImport(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null && parent.getLeaf() instanceof ImportTree;
+  }
+
+  /** Whether {@code path} is a {@code case} label, which compares a constant rather than choosing it. */
+  private static boolean isCaseLabel(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null
+        && (parent.getLeaf() instanceof ConstantCaseLabelTree || parent.getLeaf() instanceof CaseTree);
+  }
+
+  /** Whether {@code path} lies in {@code owner} or a type that extends or implements it. */
+  private static boolean withinType(TreePath path, TypeElement owner, RuleContext ctx) {
+    var ownerType = ctx.types().erasure(owner.asType());
+    for (TreePath at = path; at != null; at = at.getParentPath()) {
+      if (at.getLeaf() instanceof ClassTree && ctx.trees().getElement(at) instanceof TypeElement type
+          && ctx.types().isSubtype(ctx.types().erasure(type.asType()), ownerType)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1851,6 +1890,11 @@ final class PqcSites {
   }
 
   private static Optional<Request> matchConstant(TreePath path, MemberSelectTree select, RuleContext ctx) {
+    if (inImport(path)) {
+      // import static com.nimbusds.jose.JWSAlgorithm.ES256: the import names the constant, the use
+      // chooses it, and javac attaches no symbol to the import for the other matchers to resolve.
+      return Optional.empty();
+    }
     Optional<Request> jose = matchJoseConstant(select);
     if (jose.isPresent()) {
       return jose;
@@ -1876,8 +1920,13 @@ final class PqcSites {
         || !owner.getQualifiedName().contentEquals(NAMED_PARAMETER_SPEC)) {
       return Optional.empty();
     }
+    return namedSpecConstant(select, field);
+  }
+
+  /** {@code NamedParameterSpec.X25519} at {@code site}, qualified or statically imported. */
+  private static Optional<Request> namedSpecConstant(Tree site, String field) {
     return PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, field)
-        .map(c -> new Request(select, RequestType.PARAMETER_SPEC, List.of(new Named(
+        .map(c -> new Request(site, RequestType.PARAMETER_SPEC, List.of(new Named(
             c instanceof Vulnerable v ? v.canonicalName() : field, c))));
   }
 
@@ -1907,11 +1956,15 @@ final class PqcSites {
     if (!isOneOf(owner, JOSE_TYPES)) {
       return Optional.empty();
     }
-    String constant = select.getIdentifier().toString();
+    return joseConstant(select, select.getIdentifier().toString());
+  }
+
+  /** A JOSE algorithm constant at {@code site}, qualified or statically imported. */
+  private static Optional<Request> joseConstant(Tree site, String constant) {
     return PqcCatalog.classify(RequestType.JOSE_SIGNATURE, constant)
-        .map(c -> new Request(select, RequestType.JOSE_SIGNATURE, List.of(new Named(constant, c))))
+        .map(c -> new Request(site, RequestType.JOSE_SIGNATURE, List.of(new Named(constant, c))))
         .or(() -> PqcCatalog.classify(RequestType.JOSE_KEY_MANAGEMENT, constant)
-            .map(c -> new Request(select, RequestType.JOSE_KEY_MANAGEMENT,
+            .map(c -> new Request(site, RequestType.JOSE_KEY_MANAGEMENT,
                 List.of(new Named(constant, c)))));
   }
 

@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test;
 /**
  * Library constants written without their owner (#150): statically imported, inherited from an
  * interface, or held in an effectively final local. They are resolved to the field they name, so
- * only a field of Tink's, SSHD's or Bouncy Castle OpenPGP's own constant types counts. The
- * stand-ins carry each library's package, which the matchers require.
+ * only a field of Tink's, SSHD's or Bouncy Castle OpenPGP's own constant types counts, of the JDK's
+ * {@code NamedParameterSpec}, or of a type with a JOSE type's simple name used outside that type and
+ * not as a case label. The stand-ins carry each library's package, which the matchers require.
  */
 class PqcBareConstantTest {
 
@@ -137,6 +138,67 @@ class PqcBareConstantTest {
       }
       """;
 
+  /**
+   * The JDK's {@code NamedParameterSpec} fields and JOSE algorithm constants, statically imported. The
+   * JDK field is resolved to {@code java.security.spec.NamedParameterSpec}; a JOSE constant to a field
+   * whose owner has a JOSE type's simple name, as the qualified form is matched.
+   */
+  private static final String JDK_AND_JOSE = """
+      package com.example.crypto;
+      import static java.security.spec.NamedParameterSpec.ED448;
+      import static java.security.spec.NamedParameterSpec.X25519;
+      import static java.security.spec.NamedParameterSpec.X448;
+      import static com.example.crypto.T4.JWEAlgorithm.RSA_OAEP_256;
+      import static com.example.crypto.T4.JWSAlgorithm.ES256;
+      import static com.example.crypto.T4.JWSAlgorithm.HS256;
+      import static com.example.crypto.T4.JWSAlgorithm.ML_DSA_65;
+      import static com.example.crypto.T4.Jwts.SIG.*;
+      import static com.example.crypto.T4.SignatureAlgorithm.RS256;
+      class T4 {
+        static final class Jwts { static final class SIG { static final Object RS512 = null; } }
+        enum SignatureAlgorithm {
+          RS256, HS512;
+          static final SignatureAlgorithm DEFAULT = RS256;
+          boolean legacy() {
+            return this == RS256;
+          }
+        }
+        String label(SignatureAlgorithm algorithm) {
+          return switch (algorithm) {
+            case RS256 -> "rsa";
+            default -> "other";
+          };
+        }
+        static final class JWSAlgorithm {
+          static final Object ES256 = null;
+          static final Object HS256 = null;
+          static final Object ML_DSA_65 = null;
+        }
+        static final class JWEAlgorithm { static final Object RSA_OAEP_256 = null; }
+        static final class Holder {
+          static final Object ES256 = null;
+          static final Object X25519 = null;
+          Object own() {
+            return ES256 == null ? X25519 : null;
+          }
+        }
+        void m() {
+          Object a = X25519; // km
+          Object b = ED448; // km
+          Object c = ES256; // sig
+          Object d = RSA_OAEP_256; // kex
+          Object e = HS256;
+          Object f = ML_DSA_65;
+          Object h = RS512; // sig
+          Object i = RS256; // sig
+        }
+        void shadowed() {
+          String X448 = "a local, not the JDK's";
+          Object g = X448;
+        }
+      }
+      """;
+
   @Test
   void reportsStaticallyImportedTinkConstants() {
     assertTagged("com.google.crypto.tink.signature.T1", TINK);
@@ -190,6 +252,11 @@ class PqcBareConstantTest {
   @Test
   void followsOpenPgpIdsThroughStaticImportsInheritanceAndLocals() {
     assertTagged("org.bouncycastle.openpgp.operator.T3", OPENPGP);
+  }
+
+  @Test
+  void followsStaticallyImportedJdkAndJoseConstants() {
+    assertTagged("com.example.crypto.T4", JDK_AND_JOSE);
   }
 
   private static void assertTagged(String className, String source) {
