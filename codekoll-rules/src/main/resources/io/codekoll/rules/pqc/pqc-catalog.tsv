@@ -424,20 +424,31 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # that a parameter builder (EcdsaParameters.builder()) is reported under its class's name. A constant
 # statically imported and used bare is matched too, resolved to its field, and so is a static method
 # called bare (ecdsaP256Template(), builder(), get("...")), resolved to the Tink class declaring it.
-# Template names (KeyTemplates.get("ECDSA_P256")) have their own TINK_TEMPLATE_NAME section below. Not covered
-# yet (#150): the subtle classes (new Ed25519Sign(...)) and the proto enums.
-TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363
-TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput
-TINK_SIGNATURE	VULNERABLE	RSA	SIGNATURE	RsaSsaPkcs1Parameters,RsaSsaPkcs1SignKeyManager,createRsaSsaPkcs1KeyTemplate,RSA_SSA_PKCS1_3072_SHA256_F4,RSA_SSA_PKCS1_3072_SHA256_F4_WITHOUT_PREFIX,RSA_SSA_PKCS1_4096_SHA512_F4
-TINK_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	RsaSsaPssParameters,RsaSsaPssSignKeyManager,createRsaSsaPssKeyTemplate,RSA_SSA_PSS_3072_SHA256_SHA256_32_F4,RSA_SSA_PSS_4096_SHA512_SHA512_64_F4
+# Template names (KeyTemplates.get("ECDSA_P256")) have their own TINK_TEMPLATE_NAME section below.
+# The subtle primitives of com.google.crypto.tink.subtle and hybrid.subtle (EcdsaSignJce, Ed25519Sign,
+# the RSA signers and their verifiers; ECIES's EciesAeadHkdfHybridEncrypt/Decrypt and
+# EciesHkdfSender/RecipientKem; RsaKemHybridEncrypt/Decrypt) are matched where constructed or created
+# with their static create, and the create-only primitives of signature.subtle, hybrid.subtle and
+# jwt.subtle (EcdsaSigner, Ed25519Verifier, EciesEncrypt, JwtEcdsaPublicKeySign, ...) where created,
+# only when the class resolves to Tink's package (read with javap from 1.24.0). A subtle ECIES KEM
+# beside ML-KEM in one method is a hybrid's classical half and stays silent. HpkeEncrypt/HpkeDecrypt
+# are not listed: their key may be X-Wing. Not covered yet (#150): the proto enums, key generation
+# through subtle helpers (Ed25519Sign.KeyPair.newKeyPair(), EllipticCurves.generateKeyPair(...),
+# X25519.generatePrivateKey()), raw agreement (EllipticCurves.computeSharedSecret,
+# X25519.computeSharedSecret), and HpkeEncrypt/HpkeDecrypt.create with a classical key.
+TINK_SIGNATURE	VULNERABLE	EC	SIGNATURE	EcdsaParameters,EcdsaSignKeyManager,createEcdsaKeyTemplate,ECDSA_P256,ECDSA_P256_NO_PREFIX,ECDSA_P384,ECDSA_P521,ECDSA_P256_IEEE_P1363,ECDSA_P384_IEEE_P1363,ECDSA_P256_IEEE_P1363_WITHOUT_PREFIX,ECDSA_P521_IEEE_P1363,EcdsaSignJce,EcdsaVerifyJce,EcdsaSigner,EcdsaVerifier
+TINK_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	Ed25519Parameters,Ed25519PrivateKeyManager,ED25519,ED25519WithRawOutput,Ed25519Sign,Ed25519Verify,Ed25519Signer,Ed25519Verifier
+TINK_SIGNATURE	VULNERABLE	RSA	SIGNATURE	RsaSsaPkcs1Parameters,RsaSsaPkcs1SignKeyManager,createRsaSsaPkcs1KeyTemplate,RSA_SSA_PKCS1_3072_SHA256_F4,RSA_SSA_PKCS1_3072_SHA256_F4_WITHOUT_PREFIX,RSA_SSA_PKCS1_4096_SHA512_F4,RsaSsaPkcs1SignJce,RsaSsaPkcs1VerifyJce,RsaSsaPkcs1Signer,RsaSsaPkcs1Verifier
+TINK_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	RsaSsaPssParameters,RsaSsaPssSignKeyManager,createRsaSsaPssKeyTemplate,RSA_SSA_PSS_3072_SHA256_SHA256_32_F4,RSA_SSA_PSS_4096_SHA512_SHA512_64_F4,RsaSsaPssSignJce,RsaSsaPssVerifyJce,RsaSsaPssSigner,RsaSsaPssVerifier
 TINK_SIGNATURE	POST_QUANTUM	ML_DSA	-	MlDsaParameters,CompositeMlDsaParameters,ML_DSA_65,ML_DSA_65_NO_PREFIX
 TINK_SIGNATURE	POST_QUANTUM	SLH_DSA	-	SLH_DSA_SHA2_128S,SLH_DSA_SHA2_128S_NO_PREFIX
-TINK_JWT_SIGNATURE	VULNERABLE	EC	SIGNATURE	JwtEcdsaParameters
-TINK_JWT_SIGNATURE	VULNERABLE	RSA	SIGNATURE	JwtRsaSsaPkcs1Parameters
-TINK_JWT_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	JwtRsaSsaPssParameters
+TINK_JWT_SIGNATURE	VULNERABLE	EC	SIGNATURE	JwtEcdsaParameters,JwtEcdsaPublicKeySign,JwtEcdsaPublicKeyVerify
+TINK_JWT_SIGNATURE	VULNERABLE	RSA	SIGNATURE	JwtRsaSsaPkcs1Parameters,JwtRsaSsaPkcs1PublicKeySign,JwtRsaSsaPkcs1PublicKeyVerify
+TINK_JWT_SIGNATURE	VULNERABLE	RSASSA_PSS	SIGNATURE	JwtRsaSsaPssParameters,JwtRsaSsaPssPublicKeySign,JwtRsaSsaPssPublicKeyVerify
 TINK_JWT_SIGNATURE	POST_QUANTUM	ML_DSA	-	JwtMlDsaParameters
-TINK_HYBRID	VULNERABLE	EC	KEY_ESTABLISHMENT	EciesParameters,EciesAeadHkdfPrivateKeyManager,createEciesAeadHkdfKeyTemplate,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM_COMPRESSED_WITHOUT_PREFIX,ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256,HPKE_P256_HKDF_SHA256_AES_128_GCM,DHKEM_P256_HKDF_SHA256,DHKEM_P384_HKDF_SHA384,DHKEM_P521_HKDF_SHA512
+TINK_HYBRID	VULNERABLE	EC	KEY_ESTABLISHMENT	EciesParameters,EciesAeadHkdfPrivateKeyManager,createEciesAeadHkdfKeyTemplate,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM,ECIES_P256_HKDF_HMAC_SHA256_AES128_GCM_COMPRESSED_WITHOUT_PREFIX,ECIES_P256_HKDF_HMAC_SHA256_AES128_CTR_HMAC_SHA256,HPKE_P256_HKDF_SHA256_AES_128_GCM,DHKEM_P256_HKDF_SHA256,DHKEM_P384_HKDF_SHA384,DHKEM_P521_HKDF_SHA512,EciesAeadHkdfHybridEncrypt,EciesAeadHkdfHybridDecrypt,EciesHkdfSenderKem,EciesHkdfRecipientKem,EciesEncrypt,EciesDecrypt
 TINK_HYBRID	VULNERABLE	XDH	KEY_ESTABLISHMENT	HPKE_X25519_HKDF_SHA256_AES_128_GCM,DHKEM_X25519_HKDF_SHA256
+TINK_HYBRID	VULNERABLE	RSA	KEY_ESTABLISHMENT	RsaKemHybridEncrypt,RsaKemHybridDecrypt
 TINK_HYBRID	POST_QUANTUM	ML_KEM	-	X_WING,HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305
 # Google Tink key template names (#150), as KeyTemplates.get("ECDSA_P256") and
 # KeysetHandle.generateEntryFromParametersName take them: the names the 12 asymmetric tink 1.24.0 key

@@ -160,6 +160,39 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.SSH_SIGNATURE_LIST, "sk-ssh-ed25519@openssh.com").isEmpty());
   }
 
+  /** Tink's subtle primitives (read with javap from 1.24.0), each in the section and family it names. */
+  @Test
+  void tinkSubtleClassesClassify() {
+    Map<String, Family> signatures = new LinkedHashMap<>();
+    for (String name : List.of("EcdsaSignJce", "EcdsaVerifyJce", "EcdsaSigner", "EcdsaVerifier")) {
+      signatures.put(name, Family.EC);
+    }
+    for (String name : List.of("Ed25519Sign", "Ed25519Verify", "Ed25519Signer", "Ed25519Verifier")) {
+      signatures.put(name, Family.EDDSA);
+    }
+    for (String name : List.of("RsaSsaPkcs1SignJce", "RsaSsaPkcs1VerifyJce", "RsaSsaPkcs1Signer",
+        "RsaSsaPkcs1Verifier")) {
+      signatures.put(name, Family.RSA);
+    }
+    for (String name : List.of("RsaSsaPssSignJce", "RsaSsaPssVerifyJce", "RsaSsaPssSigner", "RsaSsaPssVerifier")) {
+      signatures.put(name, Family.RSASSA_PSS);
+    }
+    signatures.forEach((name, family) -> assertEquals(family,
+        vulnerable(RequestType.TINK_SIGNATURE, name).family(), name));
+    for (String name : List.of("EciesAeadHkdfHybridEncrypt", "EciesAeadHkdfHybridDecrypt", "EciesHkdfSenderKem",
+        "EciesHkdfRecipientKem", "EciesEncrypt", "EciesDecrypt")) {
+      assertEquals(Family.EC, vulnerable(RequestType.TINK_HYBRID, name).family(), name);
+    }
+    for (String name : List.of("RsaKemHybridEncrypt", "RsaKemHybridDecrypt")) {
+      assertEquals(Family.RSA, vulnerable(RequestType.TINK_HYBRID, name).family(), name);
+    }
+    Map<String, Family> jwt = Map.of("JwtEcdsaPublicKeySign", Family.EC, "JwtEcdsaPublicKeyVerify", Family.EC,
+        "JwtRsaSsaPkcs1PublicKeySign", Family.RSA, "JwtRsaSsaPkcs1PublicKeyVerify", Family.RSA,
+        "JwtRsaSsaPssPublicKeySign", Family.RSASSA_PSS, "JwtRsaSsaPssPublicKeyVerify", Family.RSASSA_PSS);
+    jwt.forEach((name, family) -> assertEquals(family,
+        vulnerable(RequestType.TINK_JWT_SIGNATURE, name).family(), name));
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

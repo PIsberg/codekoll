@@ -65,8 +65,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, pairing-based, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
-        + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange, Bouncy Castle "
-        + "OpenPGP encryption keys, JSch kex settings)";
+        + "and Nimbus classes, Tink hybrid encryption parameters and primitives, Apache SSHD key exchange, "
+        + "Bouncy Castle OpenPGP encryption keys, JSch kex settings)";
   }
 
   @Override
@@ -174,7 +174,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
             // the signer.
             .filter(request -> request.type() != RequestType.CIPHER_CLASS
                 || !PqcSites.onlyReachesSigners(getCurrentPath(), ctx))
-            .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
+            // A Tink subtle ECIES KEM beside ML-KEM is a library KEM in a hybrid, as Bouncy Castle's is.
+            .filter(request -> !HYBRID_CANDIDATES.contains(request.type()) && !PqcSites.isTinkSubtleKem(request)
                 || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
                     // A TLS group list configures connections, not this method's own exchange.
                     // An OpenPGP key generator configures OpenPGP, not this exchange, either.
