@@ -45,14 +45,19 @@ enum RequestType {
   KEY_TYPE,
   /**
    * A Google Tink signature parameters class or constant, for example {@code EcdsaParameters} or
-   * {@code PredefinedSignatureParameters.ECDSA_P256}.
+   * {@code PredefinedSignatureParameters.ECDSA_P256}, or a subtle signer or verifier such as
+   * {@code EcdsaSignJce} or {@code Ed25519Signer}.
    */
   TINK_SIGNATURE,
-  /** A Google Tink JWT signature parameters class, for example {@code JwtEcdsaParameters}. */
+  /**
+   * A Google Tink JWT signature parameters class, for example {@code JwtEcdsaParameters}, or a
+   * jwt.subtle signer or verifier such as {@code JwtEcdsaPublicKeySign}.
+   */
   TINK_JWT_SIGNATURE,
   /**
    * A Google Tink hybrid encryption parameters class or constant, for example
-   * {@code EciesParameters} or {@code HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256}.
+   * {@code EciesParameters} or {@code HpkeParameters.KemId.DHKEM_X25519_HKDF_SHA256}, or a subtle
+   * ECIES or RSA-KEM primitive such as {@code EciesAeadHkdfHybridEncrypt}.
    */
   TINK_HYBRID,
   /**

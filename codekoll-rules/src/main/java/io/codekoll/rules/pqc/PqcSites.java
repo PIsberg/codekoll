@@ -39,6 +39,7 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -228,6 +229,28 @@ final class PqcSites {
   /** Classes whose create*KeyTemplate factories are listed by method name. */
   private static final List<String> TINK_TEMPLATE_CLASSES =
       List.of("SignatureKeyTemplates", "HybridKeyTemplates");
+  /**
+   * Tink's subtle primitives (com.google.crypto.tink.subtle and hybrid.subtle; three also exist under
+   * signature.internal, as classical as these), constructed directly or through their static create:
+   * each names its algorithm.
+   */
+  private static final List<String> TINK_SUBTLE_CLASSES = List.of("EcdsaSignJce", "EcdsaVerifyJce",
+      "Ed25519Sign", "Ed25519Verify", "RsaSsaPkcs1SignJce", "RsaSsaPkcs1VerifyJce", "RsaSsaPssSignJce",
+      "RsaSsaPssVerifyJce", "EciesAeadHkdfHybridEncrypt", "EciesAeadHkdfHybridDecrypt", "EciesHkdfSenderKem",
+      "EciesHkdfRecipientKem", "RsaKemHybridEncrypt", "RsaKemHybridDecrypt");
+  /**
+   * Tink 1.24's create-only primitives of signature.subtle, hybrid.subtle and jwt.subtle:
+   * {@code EcdsaSigner.create(key)}. Kept out of TINK_SUBTLE_CLASSES, which is also matched at
+   * {@code new}, because Bouncy Castle and Nimbus have classes named Ed25519Signer and Ed25519Verifier.
+   * HpkeEncrypt and HpkeDecrypt are left out: their key may be X-Wing.
+   */
+  private static final List<String> TINK_SUBTLE_FACTORIES = List.of("EcdsaSigner", "EcdsaVerifier",
+      "Ed25519Signer", "Ed25519Verifier", "RsaSsaPkcs1Signer", "RsaSsaPkcs1Verifier", "RsaSsaPssSigner",
+      "RsaSsaPssVerifier", "EciesEncrypt", "EciesDecrypt", "JwtEcdsaPublicKeySign", "JwtEcdsaPublicKeyVerify",
+      "JwtRsaSsaPkcs1PublicKeySign", "JwtRsaSsaPkcs1PublicKeyVerify", "JwtRsaSsaPssPublicKeySign",
+      "JwtRsaSsaPssPublicKeyVerify");
+  /** Tink's subtle ECIES KEMs: beside ML-KEM in one method they are the hybrid's classical half. */
+  private static final List<String> TINK_SUBTLE_KEMS = List.of("EciesHkdfSenderKem", "EciesHkdfRecipientKem");
   private static final List<String> TINK_CONSTANT_OWNERS = List.of("PredefinedSignatureParameters",
       "SignatureKeyTemplates", "PredefinedHybridParameters", "HybridKeyTemplates", "KemId");
   private static final List<RequestType> TINK_TYPES = List.of(RequestType.TINK_SIGNATURE,
@@ -784,6 +807,13 @@ final class PqcSites {
     if (simpleName.contentEquals("SSLParameters")) {
       return matchSslParameters(path, creation, ctx);
     }
+    if (isOneOf(simpleName, TINK_SUBTLE_CLASSES)) {
+      // new EcdsaSignJce(key): only Tink's own class, resolved, names the algorithm.
+      return ctx.typeOf(path) instanceof DeclaredType declared
+              && declared.asElement() instanceof TypeElement type && inTink(type)
+          ? tinkRequest(creation, simpleName.toString(), simpleName.toString())
+          : Optional.empty();
+    }
     if (!isOneOf(simpleName, SPEC_SIMPLE_NAMES)) {
       return matchLibraryClass(path, creation, simpleName, ctx);
     }
@@ -959,7 +989,8 @@ final class PqcSites {
   private static Optional<Request> tinkCall(TreePath path, MethodInvocationTree call, Name owner, Name method,
       RuleContext ctx) {
     Optional<Request> request;
-    if (isOneOf(owner, TINK_PARAMETER_CLASSES) && isOneOf(method, TINK_FACTORIES)) {
+    if (isOneOf(method, TINK_FACTORIES) && (isOneOf(owner, TINK_PARAMETER_CLASSES)
+        || isOneOf(owner, TINK_SUBTLE_CLASSES) || isOneOf(owner, TINK_SUBTLE_FACTORIES))) {
       request = tinkRequest(call, owner.toString(), owner.toString());
     } else if (isOneOf(owner, TINK_KEY_MANAGERS) && method.toString().endsWith("Template")) {
       // Listed by manager, reported by the template it returns: ecdsaP256Template.
@@ -1572,6 +1603,12 @@ final class PqcSites {
 
   private static boolean inJsch(@Nullable Element owner) {
     return owner instanceof TypeElement type && type.getQualifiedName().toString().startsWith(JSCH_PACKAGE);
+  }
+
+  /** Whether {@code request} is a Tink subtle ECIES KEM, which joins ML-KEM as a hybrid's classical half. */
+  static boolean isTinkSubtleKem(Request request) {
+    return request.type() == RequestType.TINK_HYBRID && request.tree() instanceof NewClassTree
+        && request.names().stream().anyMatch(named -> TINK_SUBTLE_KEMS.contains(named.written()));
   }
 
   private static boolean inTink(TypeElement type) {
