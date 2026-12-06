@@ -169,6 +169,101 @@ class PqcKeyMaterialRuleTest {
         """);
   }
 
+  /**
+   * The Java 21 spelling of the instanceof chain: a type pattern in a switch, and a pattern nested in
+   * a record pattern. The pattern of an instanceof is reported once, not once as the test and once as
+   * the binding (#151).
+   */
+  @Test
+  void flagsKeyTypePatternsInSwitchesAndRecordPatterns() {
+    RuleTestHarness.assertFixture(rule, "P4B", """
+        import java.security.Key;
+        import java.security.PublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        class P4B {
+          record Holder(PublicKey key) {}
+          String m(Object key) {
+            return switch (key) {
+              case RSAPublicKey rsa -> "rsa"; // :: CK-PQC-KEY-MATERIAL
+              case ECPublicKey ec when ec.getParams() != null -> "ec"; // :: CK-PQC-KEY-MATERIAL
+              case PublicKey other -> "other";
+              default -> "none";
+            };
+          }
+          boolean nested(Object o) {
+            return o instanceof Holder(RSAPublicKey rsa); // :: CK-PQC-KEY-MATERIAL
+          }
+          boolean once(Key key) {
+            return key instanceof ECPublicKey ec; // :: CK-PQC-KEY-MATERIAL
+          }
+        }
+        """);
+    // assertFixture compares sets of lines, so two findings on one line would pass: count them.
+    var findings = RuleTestHarness.run(rule, "P4C", """
+        import java.security.Key;
+        import java.security.interfaces.ECPublicKey;
+        class P4C {
+          boolean once(Key key) {
+            return key instanceof ECPublicKey ec;
+          }
+        }
+        """).findings();
+    assertEquals(1, findings.size(), findings::toString);
+  }
+
+  /** Deeper patterns, guards, the dedupe against a factory of the same family, and look-alikes. */
+  @Test
+  void keyTypePatternsFollowTheSameRulesAsCasts() {
+    RuleTestHarness.assertFixture(rule, "P4D", """
+        import java.security.KeyFactory;
+        import java.security.PublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.EdECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        class P4D {
+          record Holder(RSAPublicKey key) {}
+          record Pair(Holder first, Object second) {}
+          String switched(Object o) {
+            return switch (o) {
+              case Holder(RSAPublicKey rsa) -> "holder"; // :: CK-PQC-KEY-MATERIAL
+              case Pair(Holder(var k), Object x) -> "pair";
+              case PublicKey k when k instanceof EdECPublicKey ed -> "ed"; // :: CK-PQC-KEY-MATERIAL
+              default -> "none";
+            };
+          }
+          boolean inferred(Object o) {
+            return o instanceof Holder(var k);
+          }
+          // An RSA factory in the method already reports the family: the pattern adds nothing.
+          Object sameFamily(Object o) throws Exception {
+            KeyFactory.getInstance("RSA"); // :: CK-PQC-KEY-MATERIAL
+            return switch (o) {
+              case RSAPublicKey rsa -> rsa;
+              case ECPublicKey ec -> ec; // :: CK-PQC-KEY-MATERIAL
+              default -> o;
+            };
+          }
+        }
+        """);
+  }
+
+  @Test
+  void aProjectKeyInterfaceInAPatternIsNotReported() {
+    RuleTestHarness.assertFixture(rule, "com.acme.P4E", """
+        package com.acme;
+        class P4E {
+          interface RSAPublicKey {}
+          String m(Object o) {
+            return switch (o) {
+              case RSAPublicKey rsa -> "mine";
+              default -> "none";
+            };
+          }
+        }
+        """);
+  }
+
   @Test
   void flagsLibraryKeyPairGenerators() {
     RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P5", """
