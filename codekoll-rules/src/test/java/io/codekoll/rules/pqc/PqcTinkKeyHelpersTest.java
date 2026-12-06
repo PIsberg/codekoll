@@ -138,6 +138,78 @@ class PqcTinkKeyHelpersTest {
     assertTagged("com.example.crypto.T1", source);
   }
 
+  /**
+   * {@code internal.EllipticCurvesUtil.NIST_P256_PARAMS} and its P-384 and P-521 siblings (1.24.0, read
+   * with javap) are the {@code ECParameterSpec} that {@code getNistP256Params()} returns, so a use that
+   * picks one describes an EC key the same way. A comparison only tests a spec already chosen, also
+   * through its curve or in parentheses, and so does one of the helper's result.
+   */
+  private static final String CURVE_PARAMS = """
+      package com.google.crypto.tink.internal;
+      import static com.google.crypto.tink.internal.T5.EllipticCurvesUtil.NIST_P384_PARAMS;
+      class T5 {
+        static final class Spec { Object getCurve() { return null; } }
+        static final class EllipticCurvesUtil {
+          static final Spec NIST_P256_PARAMS = null;
+          static final Spec NIST_P384_PARAMS = null;
+          static final Spec NIST_P521_PARAMS = null;
+          static final Spec TWO = null;
+          static boolean isSameEcParameterSpec(Object a, Object b) { return false; }
+          static boolean isNistEcParameterSpec(Object spec) { return false; }
+        }
+        static final class EllipticCurves {
+          static Spec getNistP256Params() { return null; }
+          static Spec getNistP384Params() { return null; }
+        }
+        static final class Other { static final Object NIST_P256_PARAMS = null; }
+        Object m() {
+          Object a = EllipticCurvesUtil.NIST_P256_PARAMS; // key
+          Object b = NIST_P384_PARAMS; // key
+          Object curve = EllipticCurvesUtil.NIST_P384_PARAMS.getCurve(); // key
+          Object two = EllipticCurvesUtil.TWO;
+          return EllipticCurvesUtil.NIST_P521_PARAMS; // key
+        }
+        boolean compared(Spec spec, java.util.List<Spec> specs) {
+          return spec == EllipticCurvesUtil.NIST_P256_PARAMS
+              || spec != EllipticCurvesUtil.NIST_P256_PARAMS
+              || spec == (EllipticCurvesUtil.NIST_P521_PARAMS)
+              || EllipticCurvesUtil.isSameEcParameterSpec(spec, EllipticCurvesUtil.NIST_P384_PARAMS)
+              || EllipticCurvesUtil.isNistEcParameterSpec(EllipticCurvesUtil.NIST_P384_PARAMS)
+              || spec.equals(NIST_P384_PARAMS)
+              || EllipticCurvesUtil.NIST_P521_PARAMS.equals(spec)
+              || (EllipticCurvesUtil.NIST_P521_PARAMS).equals(spec)
+              || specs.contains(NIST_P384_PARAMS)
+              || spec.getCurve().equals(EllipticCurvesUtil.NIST_P256_PARAMS.getCurve())
+              || NIST_P384_PARAMS.getCurve().equals(spec.getCurve());
+        }
+        boolean helperCompared(Spec spec) {
+          return spec == EllipticCurves.getNistP256Params()
+              || spec.equals(EllipticCurves.getNistP384Params())
+              || EllipticCurvesUtil.isSameEcParameterSpec(spec, EllipticCurves.getNistP256Params());
+        }
+        Object other() {
+          return Other.NIST_P256_PARAMS;
+        }
+        void beside() throws Exception {
+          java.security.KeyPairGenerator.getInstance("EC"); // key
+          Object spec = EllipticCurvesUtil.NIST_P256_PARAMS;
+        }
+      }
+      """;
+
+  @Test
+  void reportsTinkCurveParameterConstants() {
+    assertTagged("com.google.crypto.tink.internal.T5", CURVE_PARAMS);
+  }
+
+  @Test
+  void ignoresCurveParameterConstantsOutsideTink() {
+    // Only the generator beside them stays reported.
+    String source = CURVE_PARAMS.replace("com.google.crypto.tink.internal", "com.example.crypto")
+        .replaceAll("(NIST_P\\d+_PARAMS[^;]*;) // key", "$1");
+    assertTagged("com.example.crypto.T5", source);
+  }
+
   private static void assertTagged(String className, String source) {
     assertEquals(tagged(source, "// sig"), lines(new PqcSignatureRule(), className, source), "signature");
     assertEquals(tagged(source, "// kex"), lines(new PqcKeyExchangeRule(), className, source), "key exchange");

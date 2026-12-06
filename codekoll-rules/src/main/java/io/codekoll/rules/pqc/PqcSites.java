@@ -15,6 +15,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
@@ -230,6 +231,16 @@ final class PqcSites {
       Map.entry("Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519")),
       Map.entry("SubtleUtil.toEcdsaAlgo", Map.entry(RequestType.SIGNATURE, "ECDSA")),
       Map.entry("SubtleUtil.toRsaSsaPkcs1Algo", Map.entry(RequestType.SIGNATURE, "RSA")));
+  /** Tink's {@code EllipticCurvesUtil} curve parameter constants; see {@link #tinkCurveParams}. */
+  private static final List<String> TINK_CURVE_PARAMS =
+      List.of("NIST_P256_PARAMS", "NIST_P384_PARAMS", "NIST_P521_PARAMS");
+  /** Methods whose arguments are compared, not used: {@code equals}, Tink's spec comparisons. */
+  private static final List<String> SPEC_COMPARISONS =
+      List.of("equals", "contains", "isSameEcParameterSpec", "isNistEcParameterSpec");
+  /** Methods that compare their receiver with the argument. */
+  private static final List<String> SPEC_RECEIVER_COMPARISONS = List.of("equals");
+  /** {@code ECParameterSpec}'s getters, whose results are compared the way the spec is. */
+  private static final List<String> SPEC_GETTERS = List.of("getCurve", "getOrder", "getGenerator", "getCofactor");
   private static final List<String> TINK_KEY_HELPER_METHODS = TINK_KEY_HELPERS.keySet().stream()
       .map(helper -> helper.substring(helper.lastIndexOf('.') + 1)).distinct().toList();
 
@@ -1206,8 +1217,50 @@ final class PqcSites {
       return isCaseLabel(path) || withinType(path, owner, ctx) ? Optional.empty()
           : joseConstant(identifier, field.toString());
     }
+    Optional<Request> curve = tinkCurveParams(path, identifier, ownerName, field, ctx);
+    if (curve.isPresent()) {
+      return curve;
+    }
     Optional<Request> tink = tinkConstant(path, identifier, ownerName, field, ctx);
     return tink.isPresent() ? tink : sshdConstant(path, identifier, ownerName, field, ctx);
+  }
+
+  /**
+   * {@code EllipticCurvesUtil.NIST_P256_PARAMS} (and {@code P384}, {@code P521}): the
+   * {@code ECParameterSpec} constants of Tink's {@code internal.EllipticCurvesUtil} (1.24.0, read with
+   * javap), which {@code EllipticCurves.getNistP256Params()} returns, so they describe an EC key the
+   * same way. Resolved to the field, so that only Tink's own class matches; compared ({@code ==},
+   * {@code equals}, {@code isSameEcParameterSpec}), a spec already chosen is only tested.
+   */
+  private static Optional<Request> tinkCurveParams(TreePath path, Tree site, Name owner, Name field,
+      RuleContext ctx) {
+    if (!owner.contentEquals("EllipticCurvesUtil") || !isOneOf(field, TINK_CURVE_PARAMS)
+        || !(ctx.trees().getElement(path) instanceof VariableElement variable
+            && variable.getEnclosingElement() instanceof TypeElement type && inTink(type))
+        || comparesSpec(path)) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "EC")
+        .map(found -> new Request(site, RequestType.PARAMETER_SPEC, List.of(new Named("EC", found))));
+  }
+
+  /**
+   * Whether the curve parameters at {@code path} are compared rather than used: {@code ==},
+   * {@code equals}, {@code contains} or Tink's spec comparisons, also through the spec's curve
+   * ({@code s.getCurve().equals(NIST_P256_PARAMS.getCurve())}).
+   */
+  private static boolean comparesSpec(TreePath path) {
+    TreePath at = path;
+    // Past a getter of the spec to the value it yields: NIST_P256_PARAMS.getCurve().
+    while (true) {
+      @Nullable TreePath select = at.getParentPath();
+      @Nullable TreePath call = select == null ? null : select.getParentPath();
+      if (select == null || call == null || !(select.getLeaf() instanceof MemberSelectTree member)
+          || !isOneOf(member.getIdentifier(), SPEC_GETTERS) || !(call.getLeaf() instanceof MethodInvocationTree)) {
+        return isRead(at, SPEC_RECEIVER_COMPARISONS, SPEC_COMPARISONS);
+      }
+      at = call;
+    }
   }
 
   /** Whether {@code path} is the name an import declaration imports. */
@@ -1241,7 +1294,21 @@ final class PqcSites {
    * {@code kex.remove(BuiltinDHFactories.dhg1)}, {@code BuiltinDHFactories.dhg1.getName()}.
    */
   private static boolean readsConstant(TreePath path) {
-    TreePath parentPath = path.getParentPath();
+    return isRead(path, SSHD_QUERIES, SSHD_REMOVALS);
+  }
+
+  /**
+   * Whether the expression at {@code path}, past any parentheses, is compared ({@code ==}, {@code !=},
+   * a {@code case} label), the receiver of one of {@code receiverMethods}, or an argument of one of
+   * {@code argumentMethods}: a value tested or read rather than chosen.
+   */
+  private static boolean isRead(TreePath path, List<String> receiverMethods, List<String> argumentMethods) {
+    TreePath at = path;
+    TreePath parentPath = at.getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
+      at = parentPath;
+      parentPath = at.getParentPath();
+    }
     if (parentPath == null) {
       return false;
     }
@@ -1251,10 +1318,10 @@ final class PqcSites {
       return true;
     }
     if (parent instanceof MemberSelectTree receiver) {
-      return isOneOf(receiver.getIdentifier(), SSHD_QUERIES);
+      return isOneOf(receiver.getIdentifier(), receiverMethods);
     }
-    return parent instanceof MethodInvocationTree call && call.getArguments().contains(path.getLeaf())
-        && isOneOfNullable(methodName(call), SSHD_REMOVALS);
+    return parent instanceof MethodInvocationTree call && call.getArguments().contains(at.getLeaf())
+        && isOneOfNullable(methodName(call), argumentMethods);
   }
 
   private static @Nullable Name methodName(MethodInvocationTree call) {
@@ -1758,7 +1825,7 @@ final class PqcSites {
       helper = outer.getSimpleName() + "." + helper;
     }
     Map.@Nullable Entry<RequestType, String> jca = TINK_KEY_HELPERS.get(helper);
-    if (jca == null) {
+    if (jca == null || jca.getKey() == RequestType.PARAMETER_SPEC && comparesSpec(path)) {
       return Optional.empty();
     }
     String name = jca.getValue();
@@ -1901,6 +1968,10 @@ final class PqcSites {
     }
     @Nullable Name ownerName = simpleNameOf(select.getExpression());
     if (ownerName != null) {
+      Optional<Request> curve = tinkCurveParams(path, select, ownerName, select.getIdentifier(), ctx);
+      if (curve.isPresent()) {
+        return curve;
+      }
       Optional<Request> tink = matchTinkConstant(path, select, ownerName, ctx);
       if (tink.isPresent()) {
         return tink;

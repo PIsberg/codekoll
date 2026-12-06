@@ -468,8 +468,8 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # helpers (EllipticCurves.generateKeyPair/computeSharedSecret/getEcPublicKey/getEcPrivateKey,
 # X25519.generatePrivateKey/computeSharedSecret, Ed25519Sign.KeyPair.newKeyPair/newKeyPairFromSeed) are
 # classified by the KEY_PAIR_GENERATOR, KEY_FACTORY and KEY_AGREEMENT sections under the JCA name each
-# stands for, and EllipticCurves.getNistP256Params/P384/P521/getCurveSpec by the ALGORITHM_PARAMETERS
-# EC row, and SubtleUtil.toEcdsaAlgo/toRsaSsaPkcs1Algo by the SIGNATURE section
+# stands for, and EllipticCurves.getNistP256Params/P384/P521/getCurveSpec and the constants
+# EllipticCurvesUtil.NIST_P256_PARAMS/P384/P521 by the ALGORITHM_PARAMETERS EC row, and SubtleUtil.toEcdsaAlgo/toRsaSsaPkcs1Algo by the SIGNATURE section
 # (PqcSites.TINK_KEY_HELPERS), and PemKeyType.<constant>.readKey and SignaturePemKeysetReader's
 # addPem(pem, constant) by the KEY_FACTORY and SIGNATURE sections (PqcSites.TINK_PEM_KEY_FACTORIES,
 # TINK_PEM_SIGNATURES), not here. Not covered yet (#150): the proto enums and
