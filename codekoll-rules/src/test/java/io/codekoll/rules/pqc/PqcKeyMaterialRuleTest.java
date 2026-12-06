@@ -266,6 +266,7 @@ class PqcKeyMaterialRuleTest {
             AlgorithmParameters.getInstance("1.3.101.113", "BC"); // :: CK-PQC-KEY-MATERIAL
             KeyPairGenerator.getInstance("ECDHWITHSHA1KDF", "BC"); // :: CK-PQC-KEY-MATERIAL
             AlgorithmParameters.getInstance("CONTEXT", "BC");
+            KeyPairGenerator.getInstance("1.3.133.16.840.63.0.2", "BC"); // :: CK-PQC-KEY-MATERIAL
           }
         }
         """);

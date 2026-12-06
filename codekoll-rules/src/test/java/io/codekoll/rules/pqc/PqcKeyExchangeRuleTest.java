@@ -1029,6 +1029,8 @@ class PqcKeyExchangeRuleTest {
             Cipher.getInstance("XIESwithAES-CBC", "BC"); // :: CK-PQC-KEY-EXCHANGE
             Cipher.getInstance("IES", "BC"); // :: CK-PQC-KEY-EXCHANGE
             Cipher.getInstance("BIKE", "BC");
+            KeyAgreement.getInstance("1.3.132.1.11.1", "BC"); // :: CK-PQC-KEY-EXCHANGE
+            Cipher.getInstance("1.2.840.113549.1.1.1", "BC"); // :: CK-PQC-KEY-EXCHANGE
           }
           void hybrid() throws Exception {
             KeyAgreement.getInstance("X25519WITHSHA256CKDF", "BC");

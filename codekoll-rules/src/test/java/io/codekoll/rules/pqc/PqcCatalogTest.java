@@ -207,6 +207,90 @@ class PqcCatalogTest {
     assertTrue(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "CONTEXT").isEmpty());
   }
 
+  /**
+   * Bouncy Castle 1.87's run-time OID aliases of classical algorithms, read with javap from its
+   * asymmetric Mappings classes (#150): exact OIDs, or whole arcs that hold only classical algorithms.
+   */
+  @Test
+  void bouncyCastleOidAliasesClassify() {
+    List<Object[]> cases = List.of(
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.3.133.16.840.63.0.2", Family.EC},
+        new Object[] {RequestType.KEY_FACTORY, "OID.1.3.132.1.14.3", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.3.132.1.15.0", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "0.4.0.127.0.7.1.1.5.1.1.6", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.840.113549.1.9.16.3.5", Family.DH},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.840.113549.1.9.16.3.20", Family.XDH},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.156.10197.1.301.2", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.156.10197.1.302.2", Family.PAIRING},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.643.2.2.96", Family.EC},
+        new Object[] {RequestType.KEY_AGREEMENT, "1.2.643.7.1.1.6.2", Family.EC},
+        new Object[] {RequestType.KEY_FACTORY, "1.2.840.10046.2.1", Family.DH},
+        new Object[] {RequestType.KEY_FACTORY, "1.2.804.2.1.1.1.1.3.1.1.1.1", Family.EC},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.3.14.7.2.1.1", Family.DH},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.2.643.2.2.20", Family.DSA},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "1.2.643.7.1.1.1.2", Family.EC},
+        new Object[] {RequestType.KEY_PAIR_GENERATOR, "2.5.8.1.1", Family.RSA},
+        new Object[] {RequestType.ALGORITHM_PARAMETERS, "2.5.8.1.1", Family.RSA},
+        new Object[] {RequestType.ALGORITHM_PARAMETER_GENERATOR, "OID.1.2.643.2.2.20", Family.DSA},
+        new Object[] {RequestType.CIPHER, "1.2.840.113549.1.1.1", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.0.18033.2.2.4", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.2.840.113549.1.9.16.3.14", Family.RSA},
+        new Object[] {RequestType.CIPHER, "1.2.156.10197.1.301.3.2.11", Family.EC},
+        new Object[] {RequestType.CIPHER, "1.2.156.10197.1.302.3", Family.PAIRING},
+        new Object[] {RequestType.SIGNATURE, "1.2.840.113549.1.1.3", Family.RSA},
+        new Object[] {RequestType.SIGNATURE, "1.3.36.3.3.1.4", Family.RSA},
+        new Object[] {RequestType.SIGNATURE, "1.3.36.3.3.2.2", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.3.6.1.5.5.7.6.31", Family.RSASSA_PSS},
+        new Object[] {RequestType.SIGNATURE, "1.3.6.1.5.5.7.6.32", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "0.4.0.127.0.7.2.2.2.2.5", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "0.4.0.127.0.7.1.1.4.1.11", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.2.2.3", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.2.2.4", Family.DSA},
+        new Object[] {RequestType.SIGNATURE, "1.2.643.7.1.1.3.3", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.156.10197.1.501", Family.EC},
+        new Object[] {RequestType.SIGNATURE, "1.2.156.10197.1.302.1", Family.PAIRING});
+    for (Object[] c : cases) {
+      RequestType type = (RequestType) c[0];
+      String oid = (String) c[1];
+      Vulnerable entry = vulnerable(type, oid);
+      assertEquals(c[2], entry.family(), oid);
+      assertEquals(oid, entry.canonicalName(), oid);
+    }
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_AGREEMENT, "1.3.132.1.11.1").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.SIGNATURE, "1.3.36.3.3.2.1").role());
+    assertEquals(Role.KEY_MATERIAL, vulnerable(RequestType.KEY_FACTORY, "1.3.132.1.11.1").role());
+    // A key of a family the JDK's own rows give one role keeps that role through a provider name.
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_FACTORY, "1.2.840.10046.2.1").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_PAIR_GENERATOR, "1.3.14.7.2.1.1").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.KEY_PAIR_GENERATOR, "ElGamal").role());
+    assertEquals(Role.KEY_ESTABLISHMENT,
+        vulnerable(RequestType.ALGORITHM_PARAMETER_GENERATOR, "OID.1.3.14.7.2.1.1").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.KEY_PAIR_GENERATOR, "1.2.643.2.2.20").role());
+    // The RSASSA-PSS OID goes ahead of the PKCS #1 arc.
+    Vulnerable pss = vulnerable(RequestType.ALGORITHM_PARAMETER_GENERATOR, "1.2.840.113549.1.1.10");
+    assertEquals(Family.RSASSA_PSS, pss.family());
+    assertEquals(Role.SIGNATURE, pss.role());
+    // An arc matches only a name made of OID digits: a composite spelling keeps its post-quantum verdict.
+    assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, "1.3.132.1.11.1WITHML-KEM").orElseThrow()
+        instanceof PostQuantum);
+    // The OAEP parameter OID is padding like OAEP, while the same OID as a Cipher is RSA.
+    assertEquals(PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "OAEP"),
+        PqcCatalog.classify(RequestType.ALGORITHM_PARAMETERS, "OID.1.2.840.113549.1.1.7"));
+    assertEquals(Family.RSA, vulnerable(RequestType.CIPHER, "1.2.840.113549.1.1.7").family());
+    // HSS/LMS keeps its JDK post-quantum row.
+    assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, "1.2.840.113549.1.9.16.3.17").orElseThrow()
+        instanceof PostQuantum);
+    // Arcs end at a dot and exact OIDs match whole. Mixed arcs stay unclassified past their listed OIDs:
+    // composite ML-DSA under PKIX, a GOST digest, GOST 2012's digest arc, the EAC RSA arc, the SM2
+    // curve and an SM4 mode.
+    for (String unknown : List.of("1.3.132.1.110", "2.5.8.1.10", "1.3.6.1.5.5.7.6.37", "1.2.643.2.2.9",
+        "1.2.840.113549.1.9.16.3.50", "1.2.643.7.1.1.2.2", "0.4.0.127.0.7.2.2.2.1.2", "1.2.156.10197.1.301",
+        "1.2.156.10197.1.104.2")) {
+      assertTrue(PqcCatalog.classify(RequestType.SIGNATURE, unknown).isEmpty(), unknown);
+      assertTrue(PqcCatalog.classify(RequestType.KEY_AGREEMENT, unknown).isEmpty(), unknown);
+    }
+  }
+
   /** Tink names classify by section; the post-quantum ones stay silent (#150). */
   @Test
   void tinkNamesClassifyBySection() {

@@ -31,8 +31,9 @@ import java.util.Set;
  * Symmetric and post-quantum families are recognised by prefix so that new modes and parameter sets of known-safe
  * families need no entry. Classical families only a third-party provider registers are recognised by
  * token ({@code ECIES}, {@code SM2}), third-party signature and PSS parameter spellings
- * ({@code SHA256withRSA/PSS}) by their signature part, and Bouncy Castle's KDF key agreements
- * ({@code ECDHWITHSHA256KDF}) by their agreement part. A name that is none of these is unclassified, which
+ * ({@code SHA256withRSA/PSS}) by their signature part, Bouncy Castle's KDF key agreements
+ * ({@code ECDHWITHSHA256KDF}) by their agreement part, and its OID aliases ({@code 1.3.132.1.11.1}) by
+ * OID or arc. A name that is none of these is unclassified, which
  * {@code PqcCatalogCompletenessTest} turns into a build failure for every name the running JDK
  * exposes.
  */
@@ -102,6 +103,58 @@ final class PqcCatalog {
       Map.entry("ELGAMAL", Family.DH));
 
   /**
+   * OID aliases Bouncy Castle 1.87 registers at run time for its classical algorithms (read with javap
+   * from its asymmetric Mappings classes), with or without the {@code OID.} prefix. An entry ending in
+   * a dot is a whole arc and matches by prefix, only for arcs that hold classical algorithms alone
+   * (PKCS #1, the SEC and X9.63 KDF schemes, BSI ECKA-EG, ECDSA-plain and EAC TA-ECDSA, TeleTrusT
+   * signatures, GOST R 34.10-2012, SM2, SM9; checked against all 1603 OID constants in Bouncy Castle
+   * 1.87); the others match exactly, since their arcs also hold post-quantum or symmetric ones
+   * (S/MIME's HSS/LMS 1.2.840.113549.1.9.16.3.17, PKIX's composite ML-DSA 1.3.6.1.5.5.7.6.37). Only a
+   * name of digits and dots is looked up. Ahead of an arc: the RSASSA-PSS OID inside PKCS #1.
+   */
+  private static final List<Map.Entry<String, Family>> PROVIDER_OIDS = List.of(
+      Map.entry("1.2.840.113549.1.1.10", Family.RSASSA_PSS),
+      Map.entry("1.2.840.113549.1.1.", Family.RSA),
+      Map.entry("2.5.8.1.1", Family.RSA),
+      Map.entry("1.0.18033.2.2.4", Family.RSA),
+      Map.entry("1.2.840.113549.1.9.16.3.14", Family.RSA),
+      Map.entry("1.3.36.3.3.1.", Family.RSA),
+      Map.entry("1.3.6.1.5.5.7.6.30", Family.RSASSA_PSS),
+      Map.entry("1.3.6.1.5.5.7.6.31", Family.RSASSA_PSS),
+      Map.entry("1.3.6.1.5.5.7.6.32", Family.EC),
+      Map.entry("1.3.6.1.5.5.7.6.33", Family.EC),
+      Map.entry("1.3.36.3.3.2.", Family.EC),
+      Map.entry("1.3.132.1.11.", Family.EC),
+      Map.entry("1.3.132.1.14.", Family.EC),
+      Map.entry("1.3.132.1.15.", Family.EC),
+      Map.entry("1.3.133.16.840.63.0.", Family.EC),
+      Map.entry("0.4.0.127.0.7.1.1.5.1.1.", Family.EC),
+      Map.entry("0.4.0.127.0.7.1.1.4.1.", Family.EC),
+      Map.entry("0.4.0.127.0.7.2.2.2.2.", Family.EC),
+      Map.entry("1.2.804.2.1.1.1.1.3.1.1", Family.EC),
+      Map.entry("1.2.804.2.1.1.1.1.3.1.1.1.1", Family.EC),
+      Map.entry("1.2.643.2.2.3", Family.EC),
+      Map.entry("1.2.643.2.2.19", Family.EC),
+      Map.entry("1.2.643.2.2.96", Family.EC),
+      Map.entry("1.2.643.2.2.98", Family.EC),
+      Map.entry("1.2.643.7.1.1.1.", Family.EC),
+      Map.entry("1.2.643.7.1.1.3.", Family.EC),
+      Map.entry("1.2.643.7.1.1.6.", Family.EC),
+      Map.entry("1.2.643.2.2.4", Family.DSA),
+      Map.entry("1.2.643.2.2.20", Family.DSA),
+      Map.entry("1.2.156.10197.1.301.", Family.EC),
+      Map.entry("1.2.156.10197.1.501", Family.EC),
+      Map.entry("1.2.156.10197.1.503", Family.EC),
+      Map.entry("1.2.156.10197.1.302.", Family.PAIRING),
+      Map.entry("1.2.840.10046.2.1", Family.DH),
+      Map.entry("1.2.840.113549.1.9.16.3.5", Family.DH),
+      Map.entry("1.2.840.113549.1.9.16.3.10", Family.DH),
+      Map.entry("1.3.14.7.2.1.1", Family.DH),
+      Map.entry("1.2.840.113549.1.9.16.3.19", Family.XDH),
+      Map.entry("1.2.840.113549.1.9.16.3.20", Family.XDH),
+      Map.entry("1.2.840.113549.1.9.16.3.21", Family.XDH));
+
+  /**
    * The signature part of a third-party provider's signature spelling, matched by prefix. Conscrypt
    * 2.5.2 registers {@code SHA256withRSA/PSS}, {@code SHA256withRSAandMGF1} and
    * {@code ECDSAwithSHA1}; Bouncy Castle 1.87 builds digest + {@code WITH}, {@code with},
@@ -165,7 +218,7 @@ final class PqcCatalog {
 
   /**
    * {@link #classify} without the provider spelling grammars (signature, PSS parameters, KDF key
-   * agreement): what the catalog's rows, prefixes and tokens alone say.
+   * agreement): what the catalog's rows, prefixes, tokens and OID aliases alone say.
    * {@code PqcCatalogCompletenessTest} checks the JDK's names with it, so a new JDK name still needs a
    * row rather than passing through a grammar.
    */
@@ -191,6 +244,13 @@ final class PqcCatalog {
       for (Map.Entry<String, Family> token : PROVIDER_TOKENS) {
         if (key.contains(token.getKey())) {
           return Optional.of(providerEntry(type, token.getValue(), name.trim()));
+        }
+      }
+      String oid = key.startsWith("OID.") ? key.substring("OID.".length()) : key;
+      for (Map.Entry<String, Family> alias : isOid(oid) ? PROVIDER_OIDS : List.<Map.Entry<String, Family>>of()) {
+        String known = alias.getKey();
+        if (known.endsWith(".") ? oid.startsWith(known) : oid.equals(known)) {
+          return Optional.of(providerEntry(type, alias.getValue(), name.trim()));
         }
       }
       if (spellings && type == RequestType.SIGNATURE) {
@@ -300,12 +360,24 @@ final class PqcCatalog {
         : Optional.of(providerEntry(RequestType.KEY_AGREEMENT, family, name));
   }
 
-  /** Role follows the request type, as it does for the JDK's own names. */
+  /** Digits and dots only, so an arc never claims a composite spelling that starts with an OID. */
+  private static boolean isOid(String name) {
+    return !name.isEmpty() && name.chars().allMatch(c -> c == '.' || c >= '0' && c <= '9');
+  }
+
+  /**
+   * Role follows the request type, and for keys and parameters the family, as the JDK's own rows do:
+   * DSA and RSASSA-PSS keys sign, DH and XDH keys agree, RSA and EC keys serve both.
+   */
   private static Vulnerable providerEntry(RequestType type, Family family, String name) {
     Role role = switch (type) {
       case SIGNATURE -> Role.SIGNATURE;
       case KEY_AGREEMENT, KEM, CIPHER -> Role.KEY_ESTABLISHMENT;
-      default -> family == Family.DSA ? Role.SIGNATURE : Role.KEY_MATERIAL;
+      default -> switch (family) {
+        case DSA, RSASSA_PSS -> Role.SIGNATURE;
+        case DH, XDH -> Role.KEY_ESTABLISHMENT;
+        default -> Role.KEY_MATERIAL;
+      };
     };
     return new Vulnerable(family, role, name);
   }

@@ -568,9 +568,15 @@ the rest ending in `KDF` and no post-quantum name in it; its IES ciphers by row 
 its EdDSA parameters (`AlgorithmParameters` `ED25519`, `ED448` and their OIDs) and the EC generator it
 also registers as `ECDHWITHSHA1KDF`. Deliberately unclassified: `AlgorithmParameters` `IES` (shared by
 the DH, EC and XDH IES ciphers, so no one family fits) and `CONTEXT` (the context string of ML-DSA,
-SLH-DSA and composite signatures). Not yet: the OID aliases Bouncy Castle registers for its classical
-algorithms (`KeyPairGenerator` `1.3.133.16.840.63.0.2`, `KeyFactory` `1.2.840.10046.2.1`, about 30
-per request type).
+SLH-DSA and composite signatures). The OID aliases Bouncy Castle registers at run time for its classical
+algorithms (`KeyPairGenerator` `1.3.133.16.840.63.0.2`, `KeyFactory` `1.2.840.10046.2.1`, `Signature`
+`1.2.156.10197.1.501`) are classified by exact OID, or by a whole arc where the arc holds classical
+algorithms only (PKCS #1, the SEC and X9.63 KDF schemes, BSI ECKA-EG, ECDSA-plain and EAC TA-ECDSA,
+TeleTrusT signatures, GOST R 34.10-2012, SM2, SM9), with or without the `OID.` prefix; only a name of
+digits and dots is looked up. Key factories, generators and parameters take the role the JDK's rows
+give their family (DH and XDH keys agree, DSA and RSASSA-PSS keys sign, RSA and EC keys serve both). Arcs that also hold
+post-quantum algorithms (S/MIME's `1.2.840.113549.1.9.16.3`, PKIX's `1.3.6.1.5.5.7.6`) match exactly.
+The OAEP parameter OID stays padding like `OAEP`.
 
 ### 6.12 Pack `dead-code`
 

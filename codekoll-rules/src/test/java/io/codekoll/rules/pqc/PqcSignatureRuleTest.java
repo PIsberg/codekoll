@@ -183,6 +183,8 @@ class PqcSignatureRuleTest {
             Signature.getInstance("DSTU4145", "BC"); // :: CK-PQC-SIGNATURE
             Signature.getInstance("GOST-3410-2012-256", "BC"); // :: CK-PQC-SIGNATURE
             Signature.getInstance("AIMer-128f", "BC");
+            Signature.getInstance("1.2.156.10197.1.501", "BC"); // :: CK-PQC-SIGNATURE
+            Signature.getInstance("1.3.6.1.5.5.7.6.37", "BC");
           }
         }
         """);
