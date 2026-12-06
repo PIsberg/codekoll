@@ -731,7 +731,10 @@ final class PqcSites {
     TreePath first = new TreePath(path, args.get(0));
     switch (select.getIdentifier().toString()) {
       case "getInstance" -> {
-        RequestType type = FACTORIES.get(staticOwner(receiver, ctx));
+        @Nullable RequestType type = FACTORIES.get(staticOwner(receiver, ctx));
+        if (type == null) {
+          type = tinkEngineFactory(receiver, ctx);
+        }
         return type == null ? Optional.empty() : request(call, type, single(first, ctx));
       }
       case "setNamedGroups" -> {
@@ -1864,6 +1867,24 @@ final class PqcSites {
       PqcCatalog.classify(catalogType, name).ifPresent(c -> names.add(new Named(name, c)));
     }
     return names.isEmpty() ? Optional.empty() : Optional.of(new Request(tree, type, names));
+  }
+
+  /**
+   * The JCA factory a {@code getInstance} receiver stands for when it is Google Tink's
+   * {@code EngineFactory<W, T>} (1.24.0, read with javap): {@code getInstance(name)} passes the name to
+   * {@code T.getInstance} through Tink's provider list, so {@code EngineFactory.KEY_AGREEMENT}, a local
+   * or parameter of that type, or a new factory is the JCA factory {@code T} names. {@code Mac} and
+   * {@code MessageDigest} are not in {@link #FACTORIES}, so they stay silent.
+   */
+  private static @Nullable RequestType tinkEngineFactory(TreePath receiver, RuleContext ctx) {
+    return ctx.typeOf(receiver) instanceof DeclaredType declared
+        && declared.asElement() instanceof TypeElement owner
+        && owner.getSimpleName().contentEquals("EngineFactory") && inTink(owner)
+        && declared.getTypeArguments().size() == 2
+        && declared.getTypeArguments().get(1) instanceof DeclaredType engine
+        && engine.asElement() instanceof TypeElement engineType
+        ? FACTORIES.get(engineType.getQualifiedName().toString())
+        : null;
   }
 
   private static String staticOwner(TreePath receiver, RuleContext ctx) {
