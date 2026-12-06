@@ -198,6 +198,24 @@ final class PqcSites {
       "getKeyFactory", RequestType.KEY_FACTORY, "getAlgorithmParameters", RequestType.ALGORITHM_PARAMETERS);
   private static final List<String> SSHD_SECURITY_METHODS = List.copyOf(SSHD_SECURITY_FACTORIES.keySet());
 
+  /**
+   * Google Tink's subtle key generation and raw agreement helpers (1.24.0, read with javap), by owner
+   * and method, with the JCA request each stands for: they choose a classical algorithm without any
+   * Tink parameters class, and the JCA request's classification and advice fit them.
+   * {@code Ed25519Sign.KeyPair.newKeyPairFromSeed} loads a key from its seed, the private key, so it is
+   * a key factory request; {@code X25519.publicFromPrivate} only derives the public half of a key
+   * already reported, so it is not listed.
+   */
+  private static final Map<String, Map.Entry<RequestType, String>> TINK_KEY_HELPERS = Map.of(
+      "EllipticCurves.generateKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "EC"),
+      "EllipticCurves.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "ECDH"),
+      "X25519.generatePrivateKey", Map.entry(RequestType.KEY_PAIR_GENERATOR, "X25519"),
+      "X25519.computeSharedSecret", Map.entry(RequestType.KEY_AGREEMENT, "X25519"),
+      "Ed25519Sign.KeyPair.newKeyPair", Map.entry(RequestType.KEY_PAIR_GENERATOR, "Ed25519"),
+      "Ed25519Sign.KeyPair.newKeyPairFromSeed", Map.entry(RequestType.KEY_FACTORY, "Ed25519"));
+  private static final List<String> TINK_KEY_HELPER_METHODS = List.of("generateKeyPair", "computeSharedSecret",
+      "generatePrivateKey", "newKeyPair", "newKeyPairFromSeed");
+
   /** Method names a site can have; checked on the javac {@code Name} so non-matches allocate nothing. */
   private static final List<String> SITE_METHODS = List.of("getInstance", "setNamedGroups",
       "setSignatureSchemes", "setCipherSuites", "setEnabledCipherSuites", "setProperty",
@@ -663,6 +681,10 @@ final class PqcSites {
     Optional<Request> sshdFactory = matchSshdSecurityFactory(path, call, ctx);
     if (sshdFactory.isPresent()) {
       return sshdFactory;
+    }
+    Optional<Request> tinkHelper = matchTinkKeyHelper(path, call, ctx);
+    if (tinkHelper.isPresent()) {
+      return tinkHelper;
     }
     if (call.getMethodSelect() instanceof IdentifierTree bare) {
       Optional<Request> tink = matchTinkStaticCall(path, call, bare, ctx);
@@ -1634,6 +1656,34 @@ final class PqcSites {
       return Optional.empty();
     }
     return request(call, type, single(new TreePath(path, call.getArguments().get(0)), ctx));
+  }
+
+  /**
+   * {@code EllipticCurves.generateKeyPair(CurveType.NIST_P256)}, {@code X25519.computeSharedSecret(...)}
+   * and the other {@link #TINK_KEY_HELPERS}, qualified or statically imported, with the static method
+   * resolved to Tink's own class: the JCA request each stands for, under the JCA name.
+   */
+  private static Optional<Request> matchTinkKeyHelper(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    ExpressionTree select = call.getMethodSelect();
+    @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
+        : select instanceof IdentifierTree identifier ? identifier.getName() : null;
+    if (method == null || !isOneOf(method, TINK_KEY_HELPER_METHODS)
+        || !(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement executable
+            && executable.getModifiers().contains(Modifier.STATIC)
+            && executable.getEnclosingElement() instanceof TypeElement owner && inTink(owner))) {
+      return Optional.empty();
+    }
+    String helper = owner.getSimpleName() + "." + method;
+    if (owner.getSimpleName().contentEquals("KeyPair") && owner.getEnclosingElement() instanceof TypeElement outer) {
+      helper = outer.getSimpleName() + "." + helper;
+    }
+    Map.@Nullable Entry<RequestType, String> jca = TINK_KEY_HELPERS.get(helper);
+    if (jca == null) {
+      return Optional.empty();
+    }
+    String name = jca.getValue();
+    return PqcCatalog.classify(jca.getKey(), name)
+        .map(found -> new Request(call, jca.getKey(), List.of(new Named(name, found))));
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
