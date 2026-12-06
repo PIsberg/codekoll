@@ -620,7 +620,7 @@ final class PqcSites {
   }
 
   private static boolean onlyReachesSigners(TreePath path, RuleContext ctx, int depth) {
-    if (isSignerArgument(path)) {
+    if (isSignerArgument(path, ctx)) {
       return true;
     }
     if (depth >= MAX_LOCAL_DEPTH) {
@@ -678,16 +678,15 @@ final class PqcSites {
         }
         argumentPath = initializer;
       }
-      if (argumentPath.getLeaf() instanceof NewClassTree inner && signsAsCipher(inner)) {
+      if (argumentPath.getLeaf() instanceof NewClassTree inner && signsAsCipher(argumentPath, inner, ctx)) {
         return true;
       }
     }
     return false;
   }
 
-  private static boolean signsAsCipher(NewClassTree creation) {
-    @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
-    return simpleName != null && constructedClass(simpleName.toString())
+  private static boolean signsAsCipher(TreePath path, NewClassTree creation, RuleContext ctx) {
+    return libraryClass(path, creation, ctx)
         .filter(entry -> entry.type() == RequestType.CIPHER_CLASS
             && entry.classification() instanceof Vulnerable vulnerable
             && vulnerable.role() == Role.SIGNATURE)
@@ -699,14 +698,12 @@ final class PqcSites {
    * or through wrapping constructors: {@code new PSSSigner(new RSAEngine(), digest, 32)},
    * {@code new GenericSigner(new PKCS1Encoding(new RSAEngine()), digest)}.
    */
-  private static boolean isSignerArgument(TreePath path) {
+  private static boolean isSignerArgument(TreePath path, RuleContext ctx) {
     Tree argument = path.getLeaf();
     for (TreePath parent = path.getParentPath(); parent != null
         && parent.getLeaf() instanceof NewClassTree creation
         && creation.getArguments().contains(argument); parent = parent.getParentPath()) {
-      @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
-      if (simpleName != null && constructedClass(simpleName.toString())
-          .filter(entry -> SIGNER_TYPES.contains(entry.type())).isPresent()) {
+      if (libraryClass(parent, creation, ctx).filter(entry -> SIGNER_TYPES.contains(entry.type())).isPresent()) {
         return true;
       }
       argument = creation;
@@ -999,26 +996,46 @@ final class PqcSites {
   }
 
   /**
-   * A library class that names its algorithm, matched by simple name as JOSE constants are: the
-   * analyzed project has Bouncy Castle or Nimbus on its classpath, codekoll does not.
+   * A library class that names its algorithm: matched by simple name, then required to resolve into
+   * a Bouncy Castle or Nimbus package, so a project class of the same name is not reported (#73).
    */
   private static Optional<Request> matchLibraryClass(TreePath path, NewClassTree creation, Name simpleName,
       RuleContext ctx) {
     if (simpleName.contentEquals(JCA_CONTENT_SIGNER_BUILDER)) {
-      return creation.getArguments().isEmpty()
+      return creation.getArguments().isEmpty() || !inLibraryPackage(path, creation, ctx)
           ? Optional.empty()
           : request(creation, RequestType.SIGNATURE,
               single(new TreePath(path, creation.getArguments().get(0)), ctx));
     }
     String name = simpleName.toString();
-    return constructedClass(name).map(entry -> {
+    return libraryClass(path, creation, ctx).map(entry -> {
       RequestType type = entry.type();
       if (type == RequestType.SIGNER_CLASS
-          && ctx.qualifiedNameOf(ctx.typeOf(path)).startsWith(NIMBUS_PACKAGE)) {
+          && ctx.qualifiedNameOf(ctx.typeOf(new TreePath(path, creation.getIdentifier()))).startsWith(NIMBUS_PACKAGE)) {
         type = RequestType.JOSE_SIGNER_CLASS;
       }
       return new Request(creation, type, List.of(new Named(name, entry.classification())));
     });
+  }
+
+  /**
+   * The catalog row of the library class constructed at {@code creationPath}: its simple name is
+   * listed and the class named resolves into a Bouncy Castle or Nimbus package. The identifier is
+   * resolved, not the expression, so an anonymous subclass ({@code new ECDSASigner() {}}) counts.
+   * A file whose library import does not resolve is never analyzed, so in analyzed code the type
+   * always resolves. A project class that merely shares the name, or extends the library class
+   * under its own name, is not matched; neither is a relocated copy ({@code shaded.org.bouncycastle}).
+   */
+  private static Optional<PqcCatalog.ClassEntry> libraryClass(TreePath creationPath, NewClassTree creation,
+      RuleContext ctx) {
+    @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
+    return simpleName == null ? Optional.empty()
+        : constructedClass(simpleName.toString()).filter(entry -> inLibraryPackage(creationPath, creation, ctx));
+  }
+
+  private static boolean inLibraryPackage(TreePath creationPath, NewClassTree creation, RuleContext ctx) {
+    String qualified = ctx.qualifiedNameOf(ctx.typeOf(new TreePath(creationPath, creation.getIdentifier())));
+    return qualified.startsWith(NIMBUS_PACKAGE) || qualified.startsWith(BC_PACKAGE);
   }
 
   /** {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}. */

@@ -171,7 +171,8 @@ class PqcKeyMaterialRuleTest {
 
   @Test
   void flagsLibraryKeyPairGenerators() {
-    RuleTestHarness.assertFixture(rule, "P5", """
+    RuleTestHarness.assertFixture(rule, "org.bouncycastle.crypto.P5", """
+        package org.bouncycastle.crypto;
         class P5 {
           static class RSAKeyPairGenerator {}
           static class ECKeyPairGenerator {}

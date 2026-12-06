@@ -271,7 +271,8 @@ JOSE_KEY_MANAGEMENT	VULNERABLE	EC	KEY_ESTABLISHMENT	ECDH-ES+A192KW,ECDH_ES_A192K
 JOSE_KEY_MANAGEMENT	VULNERABLE	EC	KEY_ESTABLISHMENT	ECDH-ES+A256KW,ECDH_ES_A256KW
 JOSE_KEY_MANAGEMENT	NOT_ASYMMETRIC	-	-	A128KW,A192KW,A256KW,A128GCMKW,A192GCMKW,A256GCMKW,dir,PBES2-HS256+A128KW
 # Library classes that name their algorithm in the class, not in a string, matched by simple name
-# at a constructor call (new RSAEngine()). Bouncy Castle lightweight API and PKIX/CMS builders
+# at a constructor call (new RSAEngine()), when the class resolves into org.bouncycastle or com.nimbusds
+# (a project class of the same name is not reported, #73). Bouncy Castle lightweight API and PKIX/CMS builders
 # (bcprov/bcpkix-jdk18on 1.87) and Nimbus JOSE (nimbus-jose-jwt 10.11); every name checked against
 # those jars. A class in com.nimbusds that is listed as SIGNER_CLASS (ECDSASigner, Ed25519Signer,
 # which both libraries define) reports as JOSE_SIGNER_CLASS. One row per class, and a class in one

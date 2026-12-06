@@ -541,7 +541,11 @@ provider on its test classpath. JOSE/JWT algorithm constants (`RS256`, `ES256`, 
 `ECDH-ES+A128KW`, and the symmetric ones as exemptions) are matched by simple name on the
 library types that hold them, the way the frameworks pack matches annotations. Library classes that
 name their algorithm (Bouncy Castle's lightweight API and PKIX/CMS builders, Nimbus JOSE's signers,
-encrypters and key generators) are matched the same way, by simple name at a constructor call; the
+encrypters and key generators) are matched by simple name at a constructor call, and the class named
+must resolve into `org.bouncycastle.` or `com.nimbusds.` (the identifier is resolved, so an anonymous
+subclass counts); a project class of the same name, one that extends the library class under its own
+name, and a relocated copy (`shaded.org.bouncycastle`, `org.spongycastle`) are not reported, which is a
+false negative the pack accepts (#73); the
 names are listed one per row in `pqc-catalog.tsv`, each class in one section and matched with exact
 case, and were checked against bcprov/bcpkix-jdk18on 1.87 and nimbus-jose-jwt 10.11. `ECDSASigner`
 and `Ed25519Signer` exist in both libraries and report with the JWS advice when the type resolves to

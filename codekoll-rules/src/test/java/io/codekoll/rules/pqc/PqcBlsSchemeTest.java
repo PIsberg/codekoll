@@ -105,9 +105,9 @@ class PqcBlsSchemeTest {
   }
 
   /**
-   * The constructor matcher compares simple names without a package, as for JOSE classes, so a
+   * The constructor matcher compares simple names first, then requires a Bouncy Castle or Nimbus package, so a
    * project class named like a scheme class must not become a Bouncy Castle signer there: the scheme
-   * classes are never constructed, and the engine passed to it keeps its own finding.
+   * classes are never constructed. The project's own RSAEngine is not the library's, so it is silent too (#73).
    */
   @Test
   void doesNotTreatAConstructedSchemeNameAsASigner() {
@@ -118,14 +118,13 @@ class PqcBlsSchemeTest {
           static class BLS12_381BasicScheme { }
           static class RSAEngine { }
           void m() {
-            new BLS12_381Aggregation(new RSAEngine()); // kex
+            new BLS12_381Aggregation(new RSAEngine());
             new BLS12_381BasicScheme();
           }
         }
         """;
     assertEquals(Set.of(), lines(new PqcSignatureRule(), "com.example.bls.T2", source), "signature");
-    assertEquals(tagged(source, "// kex"), lines(new PqcKeyExchangeRule(), "com.example.bls.T2", source),
-        "key exchange");
+    assertEquals(Set.of(), lines(new PqcKeyExchangeRule(), "com.example.bls.T2", source), "key exchange");
     assertEquals(Set.of(), lines(new PqcKeyMaterialRule(), "com.example.bls.T2", source), "key material");
   }
 
