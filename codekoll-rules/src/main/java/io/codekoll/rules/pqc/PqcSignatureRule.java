@@ -29,7 +29,8 @@ public final class PqcSignatureRule extends AbstractRule {
   private static final Set<RequestType> REPORTED = EnumSet.of(RequestType.SIGNATURE,
       RequestType.TLS_SIGNATURE_SCHEME, RequestType.XML_SIGNATURE_METHOD,
       RequestType.JOSE_SIGNATURE, RequestType.SIGNER_CLASS, RequestType.JOSE_SIGNER_CLASS,
-      RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE, RequestType.SSH_SIGNATURE);
+      RequestType.TINK_SIGNATURE, RequestType.TINK_JWT_SIGNATURE, RequestType.SSH_SIGNATURE,
+      RequestType.OPENPGP);
 
   @Override
   public RuleId id() {
@@ -50,7 +51,7 @@ public final class PqcSignatureRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature "
         + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
-        + "parameters; Apache SSHD signatures)";
+        + "parameters; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys)";
   }
 
   @Override
@@ -71,7 +72,8 @@ public final class PqcSignatureRule extends AbstractRule {
         + "and elsewhere Bouncy Castle PQC does. For JWS, "
         + "RFC 9964 registers ML-DSA-44, ML-DSA-65 and ML-DSA-87; for Google Tink, use MlDsaParameters or "
         + "CompositeMlDsaParameters (JwtMlDsaParameters for JWT) with Conscrypt on the classpath; for "
-        + "SSH, TLS and XML signatures the migration waits on certificates and on the platform offering "
+        + "OpenPGP, Bouncy Castle 1.87 signs with ML-DSA-65 and Ed25519 (MLDSA65_Ed25519); for SSH, TLS and "
+        + "XML signatures the migration waits on certificates and on the platform offering "
         + "ML-DSA there.";
   }
 
@@ -123,6 +125,7 @@ public final class PqcSignatureRule extends AbstractRule {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
+            .filter(request -> request.type() != RequestType.OPENPGP || request.role() == Role.SIGNATURE)
             .ifPresent(request -> {
               List<String> names = request.vulnerableNames();
               if (request.type() == RequestType.SSH_SIGNATURE) {

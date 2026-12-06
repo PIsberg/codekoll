@@ -23,7 +23,7 @@ import org.jspecify.annotations.Nullable;
  * CK-PQC-KEY-EXCHANGE: key establishment a quantum computer can break (RSA encryption, (EC)DH, XDH,
  * DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists that leave out TLS 1.3, JWE key
  * management, the Bouncy Castle and Nimbus classes that do the same, Google Tink hybrid
- * encryption parameters and Apache SSHD key exchange). Warning, not error: the
+ * encryption parameters, Apache SSHD key exchange and Bouncy Castle OpenPGP encryption keys). Warning, not error: the
  * migration needs peers.
  */
 public final class PqcKeyExchangeRule extends AbstractRule {
@@ -35,7 +35,7 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       RequestType.TLS_CIPHER_SUITE, RequestType.TLS_PROTOCOL, RequestType.JOSE_KEY_MANAGEMENT,
       RequestType.CIPHER_CLASS,
       RequestType.KEM_CLASS, RequestType.AGREEMENT_CLASS, RequestType.JOSE_ENCRYPTER_CLASS,
-      RequestType.TINK_HYBRID, RequestType.SSH_KEX);
+      RequestType.TINK_HYBRID, RequestType.SSH_KEX, RequestType.OPENPGP);
 
   /** Classical agreement or KEM next to ML-KEM in one method is the recommended hybrid, not a finding. */
   private static final Set<RequestType> HYBRID_CANDIDATES = EnumSet.of(RequestType.KEY_AGREEMENT,
@@ -60,7 +60,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
   public String description() {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
-        + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange)";
+        + "and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange, Bouncy Castle "
+        + "OpenPGP encryption keys)";
   }
 
   @Override
@@ -86,7 +87,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         + "encryption, encapsulate an AES key with ML-KEM and encrypt with AES/GCM; for JWE, move to an "
         + "ML-KEM algorithm once the JOSE library supports one; for Tink hybrid encryption, use its X-Wing "
         + "KEM (ML-KEM-768 with X25519); for Apache SSHD, list mlkem768x25519 first or keep its default "
-        + "key exchange list.";
+        + "key exchange list; for OpenPGP, Bouncy Castle 1.87 encrypts with ML-KEM-768 and X25519 "
+        + "(MLKEM768_X25519).";
   }
 
   @Override
@@ -137,6 +139,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
         PqcSites.match(getCurrentPath(), ctx)
             .filter(request -> REPORTED.contains(request.type()))
             .filter(request -> !request.vulnerable().isEmpty())
+            // OpenPGP sites carry their use: signatures and keys that do both go to the other rules.
+            .filter(request -> request.type() != RequestType.OPENPGP
+                || request.role() == Role.KEY_ESTABLISHMENT)
             // An engine that only reaches signers' constructors signs; the signature rule reports
             // the signer.
             .filter(request -> request.type() != RequestType.CIPHER_CLASS
@@ -144,7 +149,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
             .filter(request -> !HYBRID_CANDIDATES.contains(request.type())
                 || !PqcSites.enclosingMethodContains(getCurrentPath(), ctx,
                     // A TLS group list configures connections, not this method's own exchange.
+                    // An OpenPGP key generator configures OpenPGP, not this exchange, either.
                     other -> other.type() != RequestType.TLS_NAMED_GROUP
+                        && other.type() != RequestType.OPENPGP
                         && other.selectsPostQuantum(Family.ML_KEM)))
             .ifPresent(request -> {
               @Nullable String message = message(request, ctx);

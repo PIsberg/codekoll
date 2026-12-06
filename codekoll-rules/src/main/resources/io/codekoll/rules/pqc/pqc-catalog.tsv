@@ -420,3 +420,34 @@ SSH_SIGNATURE	VULNERABLE	DSA	SIGNATURE	dsa,dsa_cert
 SSH_SIGNATURE	VULNERABLE	RSA	SIGNATURE	rsaSHA256,rsa,rsa_cert,rsaSHA256_cert,rsaSHA512,rsaSHA512_cert
 SSH_SIGNATURE	VULNERABLE	EC	SIGNATURE	nistp256,nistp256_cert,nistp384,nistp384_cert,nistp521,nistp521_cert,sk_ecdsa_sha2_nistp256
 SSH_SIGNATURE	VULNERABLE	EDDSA	SIGNATURE	ed25519,ed25519_cert,sk_ssh_ed25519
+
+# Bouncy Castle OpenPGP 1.87 (org.bouncycastle:bcpg-jdk18on, the latest release on Maven Central on
+# 2026-12-05; every name read from that jar with javap). OpenPGP picks an algorithm by integer id
+# (PublicKeyAlgorithmTags, matched as the first id argument of new Jca/BcPGPContentSignerBuilder and
+# new Jca/BcPGPKeyPair), by PGPKeyPairGenerator method, or by OpenPGPKeyGenerator method; the
+# owner must be in Bouncy Castle's packages. The role picks the rule: KEY_ESTABLISHMENT to
+# CK-PQC-KEY-EXCHANGE, SIGNATURE to CK-PQC-SIGNATURE, KEY_MATERIAL (keys that both sign and
+# encrypt) to CK-PQC-KEY-MATERIAL. A signing or dual-use id passed to a signer builder is a
+# signature; an encryption id there is skipped. The whole-key generators of OpenPGPKeyGenerator make
+# an encryption subkey, read from their bytecode (classicKey, ed25519x25519Key, ed448x448Key: X25519
+# or X448; singletonRSAKey, compositeRSAKey: RSA), so they go to key establishment, the urgent use;
+# signOnlyKey makes an Ed25519 key. AEDH (23) and AEDSA (24) are reserved ids with no algorithm and
+# stay unclassified. Not covered yet (#150): ids compared or read at run time (deliberately: that
+# chooses nothing), ids as integer literals, in locals or statically imported, the
+# JcaPGPKeyConverter/BcPGPKeyConverter.getPGPPublicKey(int, ...) and
+# OpenPGPImplementation.pgpContentSignerBuilder(int, int) ids, the default generatePrimaryKey(),
+# generateEncryptionSubkey(), generateSigningSubkey(), addSigningSubkey() and addEncryptionSubkey()
+# callbacks, and PGPainless.
+OPENPGP	VULNERABLE	RSA	KEY_MATERIAL	RSA_GENERAL,generateRsaKeyPair
+OPENPGP	VULNERABLE	RSA	KEY_ESTABLISHMENT	RSA_ENCRYPT,singletonRSAKey,compositeRSAKey
+OPENPGP	VULNERABLE	RSA	SIGNATURE	RSA_SIGN
+OPENPGP	VULNERABLE	DH	KEY_ESTABLISHMENT	ELGAMAL_ENCRYPT,DIFFIE_HELLMAN
+OPENPGP	VULNERABLE	DH	KEY_MATERIAL	ELGAMAL_GENERAL
+OPENPGP	VULNERABLE	DSA	SIGNATURE	DSA
+OPENPGP	VULNERABLE	EC	KEY_ESTABLISHMENT	ECDH,EC,generateNistP256ECDHKeyPair,generateNistP384ECDHKeyPair,generateNistP521ECDHKeyPair,generateBrainpoolP256r1ECDHKeyPair,generateBrainpoolP384r1ECDHKeyPair,generateBrainpoolP512r1ECDHKeyPair,generateECDHKeyPair
+OPENPGP	VULNERABLE	EC	SIGNATURE	ECDSA,generateNistP256ECDSAKeyPair,generateNistP384ECDSAKeyPair,generateNistP521ECDSAKeyPair,generateBrainpoolP256r1ECDSAKeyPair,generateBrainpoolP384r1ECDSAKeyPair,generateBrainpoolP512r1ECDSAKeyPair,generateECDSAKeyPair
+OPENPGP	VULNERABLE	EDDSA	SIGNATURE	Ed25519,Ed448,EDDSA,EDDSA_LEGACY,generateEd25519KeyPair,generateEd448KeyPair,generateLegacyEd25519KeyPair,signOnlyKey
+OPENPGP	VULNERABLE	XDH	KEY_ESTABLISHMENT	X25519,X448,generateX25519KeyPair,generateX448KeyPair,generateLegacyX25519KeyPair,classicKey,ed25519x25519Key,ed448x448Key
+OPENPGP	POST_QUANTUM	ML_DSA	-	MLDSA65_Ed25519,MLDSA87_Ed448,generateMLDSA65Ed25519KeyPair,generateMLDSA87Ed448KeyPair
+OPENPGP	POST_QUANTUM	SLH_DSA	-	SLHDSA_SHAKE_128s,SLHDSA_SHAKE_128f,SLHDSA_SHAKE_256s,generateSLHDSAShake128sKeyPair,generateSLHDSAShake128fKeyPair,generateSLHDSAShake256sKeyPair
+OPENPGP	POST_QUANTUM	ML_KEM	-	MLKEM768_X25519,MLKEM1024_X448,generateMLKEM768X25519KeyPair,generateMLKEM1024X448KeyPair,mlDsa65Ed25519MlKem768X25519Key,mlDsa87Ed448MlKem1024X448Key,slhDsaShake128sMlKem768X25519Key,slhDsaShake128fMlKem768X25519Key,slhDsaShake256sMlKem1024X448Key

@@ -182,9 +182,9 @@ Generated from rule metadata — 133 rules.
 
 | Rule | Severity | What is wrong |
 |------|----------|---------------|
-| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange) |
-| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory, key specification, key type or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA) |
-| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature parameters; Apache SSHD signatures) |
+| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, classical TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle and Nimbus classes, Tink hybrid encryption parameters, Apache SSHD key exchange, Bouncy Castle OpenPGP encryption keys) |
+| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory, key specification, key type or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA), and Bouncy Castle OpenPGP keys that both sign and encrypt |
+| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA; TLS signature schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature parameters; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys) |
 
 ## dead-code (4)
 

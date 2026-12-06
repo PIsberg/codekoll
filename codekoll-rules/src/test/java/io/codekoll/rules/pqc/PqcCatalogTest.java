@@ -51,6 +51,19 @@ class PqcCatalogTest {
     assertInstanceOf(PostQuantum.class, classify(RequestType.SSH_KEX, "sntrup761x25519_openssh"));
   }
 
+  /** OpenPGP ids and generators carry the role that picks their rule (#150). */
+  @Test
+  void openPgpNamesCarryTheirUse() {
+    assertEquals(Role.KEY_MATERIAL, vulnerable(RequestType.OPENPGP, "RSA_GENERAL").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.OPENPGP, "EC").role());
+    assertEquals(Role.KEY_ESTABLISHMENT, vulnerable(RequestType.OPENPGP, "compositeRSAKey").role());
+    assertEquals(Role.SIGNATURE, vulnerable(RequestType.OPENPGP, "EDDSA_LEGACY").role());
+    assertEquals(Family.DH, vulnerable(RequestType.OPENPGP, "ELGAMAL_GENERAL").family());
+    assertInstanceOf(PostQuantum.class, classify(RequestType.OPENPGP, "slhDsaShake256sMlKem1024X448Key"));
+    // Reserved ids with no algorithm stay unclassified, so silent.
+    assertTrue(PqcCatalog.classify(RequestType.OPENPGP, "AEDH").isEmpty());
+  }
+
   /** The JDK rejects a protocol name in any other case, so the catalog does not guess either. */
   @Test
   void tlsProtocolNamesMatchExactly() {

@@ -55,5 +55,11 @@ enum RequestType {
   /** An Apache SSHD key exchange constant, for example {@code BuiltinDHFactories.curve25519}. */
   SSH_KEX,
   /** An Apache SSHD signature constant, for example {@code BuiltinSignatures.ed25519}. */
-  SSH_SIGNATURE
+  SSH_SIGNATURE,
+  /**
+   * A Bouncy Castle OpenPGP algorithm choice: a PublicKeyAlgorithmTags id passed to a signer or key
+   * pair constructor, a PGPKeyPairGenerator method or an OpenPGPKeyGenerator method. Its role picks
+   * the rule.
+   */
+  OPENPGP
 }

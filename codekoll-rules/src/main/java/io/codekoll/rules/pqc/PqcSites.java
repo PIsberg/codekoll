@@ -42,7 +42,8 @@ import org.jspecify.annotations.Nullable;
  * specifications, algorithm-specific key specifications and key types, TLS configuration, XML
  * signature methods, JOSE constants, library classes that name their algorithm, and Google Tink's
  * parameters classes, key managers and constants, and Apache SSHD's key exchange and signature
- * enums (both matched only when their owner type resolves into the library's package). Only names that
+ * enums, and Bouncy Castle OpenPGP's algorithm ids, key pair generators and key generators (all
+ * matched only when their owner type resolves into the library's package). Only names that
  * are compile-time constants, or effectively final locals initialised with one, are considered; a
  * name computed at runtime is not guessed at.
  */
@@ -242,6 +243,20 @@ final class PqcSites {
   /** SSHD's own defaults, which lead with post-quantum key exchange since 2.20. */
   private static final List<String> SSHD_DEFAULTS = List.of("getKeyExchangeFactories",
       "setUpDefaultKeyExchanges", "DEFAULT_KEX_PREFERENCE");
+
+  /**
+   * Bouncy Castle OpenPGP: constructors and generators are matched only when their type is in the
+   * OpenPGP package, and an algorithm id only when it is a PublicKeyAlgorithmTags field from Bouncy
+   * Castle (also reached through an implementing class: {@code PGPPublicKey.RSA_GENERAL}).
+   */
+  private static final String BC_OPENPGP_PACKAGE = "org.bouncycastle.openpgp.";
+  private static final String BC_PACKAGE = "org.bouncycastle.";
+  private static final String PGP_ALGORITHM_TAGS = "PublicKeyAlgorithmTags";
+  /** Signer builders: their first algorithm id is the signing key's, so the use is a signature. */
+  private static final List<String> PGP_SIGNER_BUILDERS =
+      List.of("JcaPGPContentSignerBuilder", "BcPGPContentSignerBuilder");
+  /** Key pairs wrapped for OpenPGP: their algorithm id says what the key is for. */
+  private static final List<String> PGP_KEY_PAIRS = List.of("JcaPGPKeyPair", "BcPGPKeyPair");
 
   /** Package of Nimbus JOSE, whose ECDSASigner and Ed25519Signer share their simple name with BC's. */
   private static final String NIMBUS_PACKAGE = "com.nimbusds.";
@@ -484,9 +499,12 @@ final class PqcSites {
 
   private static Optional<Request> matchCall(TreePath path, MethodInvocationTree call, RuleContext ctx) {
     if (call.getMethodSelect() instanceof MemberSelectTree factory) {
-      Optional<Request> tink = matchTinkCall(path, call, factory, ctx);
-      if (tink.isPresent()) {
-        return tink;
+      Optional<Request> library = matchTinkCall(path, call, factory, ctx);
+      if (library.isEmpty()) {
+        library = matchOpenPgpCall(path, call, factory, ctx);
+      }
+      if (library.isPresent()) {
+        return library;
       }
     }
     if (!(call.getMethodSelect() instanceof MemberSelectTree select) || call.getArguments().isEmpty()
@@ -570,6 +588,9 @@ final class PqcSites {
     @Nullable Name simpleName = simpleNameOf(creation.getIdentifier());
     if (simpleName == null) {
       return Optional.empty();
+    }
+    if (isOneOf(simpleName, PGP_SIGNER_BUILDERS) || isOneOf(simpleName, PGP_KEY_PAIRS)) {
+      return matchOpenPgpCreation(path, creation, isOneOf(simpleName, PGP_SIGNER_BUILDERS), ctx);
     }
     if (simpleName.contentEquals("SSLParameters")) {
       // new SSLParameters(cipherSuites, protocols)
@@ -782,6 +803,70 @@ final class PqcSites {
     return call.getMethodSelect() instanceof MemberSelectTree select
         && isOneOf(select.getIdentifier(), ORDERED_LIST_FACTORIES)
         && isOneOfNullable(simpleNameOf(select.getExpression()), ORDERED_LIST_OWNERS);
+  }
+
+  /**
+   * {@code new JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.RSA_GENERAL, hash)},
+   * {@code new BcPGPKeyPair(PublicKeyAlgorithmTags.X25519, pair, date)}: the first argument that is
+   * a Bouncy Castle algorithm id. An id read at run time ({@code key.getAlgorithm()}) is not followed.
+   */
+  private static Optional<Request> matchOpenPgpCreation(TreePath path, NewClassTree creation,
+      boolean signer, RuleContext ctx) {
+    @Nullable Element constructor = ctx.trees().getElement(path);
+    if (constructor == null || !(constructor.getEnclosingElement() instanceof TypeElement type)
+        || !type.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)) {
+      return Optional.empty();
+    }
+    for (ExpressionTree argument : creation.getArguments()) {
+      if (!(argument instanceof MemberSelectTree select)) {
+        continue;
+      }
+      String id = select.getIdentifier().toString();
+      Optional<Classification> classification = PqcCatalog.classify(RequestType.OPENPGP, id);
+      if (classification.isPresent() && isPgpAlgorithmId(new TreePath(path, argument), ctx)) {
+        Classification verdict = classification.get();
+        if (signer && verdict instanceof Vulnerable v) {
+          // A signer signs: a dual-use id is a signature here, an encryption-only id a mistake that
+          // fails at run time, not this rule's business.
+          if (v.role() == Role.KEY_ESTABLISHMENT) {
+            return Optional.empty();
+          }
+          verdict = new Vulnerable(v.family(), Role.SIGNATURE, v.canonicalName());
+        }
+        return Optional.of(new Request(creation, RequestType.OPENPGP, List.of(new Named(id, verdict))));
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static boolean isPgpAlgorithmId(TreePath path, RuleContext ctx) {
+    return ctx.trees().getElement(path) instanceof VariableElement field
+        && field.getEnclosingElement() instanceof TypeElement tags
+        && tags.getSimpleName().contentEquals(PGP_ALGORITHM_TAGS)
+        && tags.getQualifiedName().toString().startsWith(BC_PACKAGE);
+  }
+
+  /**
+   * {@code generator.generateX25519KeyPair()}, {@code keyGenerator.classicKey("alice")}: methods of
+   * PGPKeyPairGenerator and OpenPGPKeyGenerator name the algorithm they generate. Only names ending
+   * in {@code Key} or {@code KeyPair} are looked up in the catalog, and only a catalogued name is
+   * resolved.
+   */
+  private static Optional<Request> matchOpenPgpCall(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    String name = select.getIdentifier().toString();
+    if (!name.endsWith("Key") && !name.endsWith("KeyPair")) {
+      return Optional.empty();
+    }
+    Optional<Classification> classification = PqcCatalog.classify(RequestType.OPENPGP, name);
+    if (classification.isEmpty()) {
+      return Optional.empty();
+    }
+    @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
+    return element != null && element.getEnclosingElement() instanceof TypeElement owner
+            && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
+        ? Optional.of(new Request(call, RequestType.OPENPGP, List.of(new Named(name, classification.get()))))
+        : Optional.empty();
   }
 
   private static boolean inTink(TypeElement type) {
