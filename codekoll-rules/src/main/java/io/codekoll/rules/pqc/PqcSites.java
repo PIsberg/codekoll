@@ -384,6 +384,11 @@ final class PqcSites {
    * Castle (also reached through an implementing class: {@code PGPPublicKey.RSA_GENERAL}).
    */
   private static final String BC_OPENPGP_PACKAGE = "org.bouncycastle.openpgp.";
+  /** Where the key packets live: {@code new PublicKeyPacket(version?, algorithm, date, key)} builds a key. */
+  private static final String BC_PACKET_PACKAGE = "org.bouncycastle.bcpg.";
+  private static final List<String> PGP_KEY_PACKETS = List.of("PublicKeyPacket", "PublicSubkeyPacket");
+  /** PGPContentVerifierBuilderProvider and its Jca and Bc implementations: {@code get(keyAlgorithm, hash)}. */
+  private static final String PGP_VERIFIER_PROVIDER = "PGPContentVerifierBuilderProvider";
   private static final String BC_PACKAGE = "org.bouncycastle.";
   private static final String PGP_ALGORITHM_TAGS = "PublicKeyAlgorithmTags";
   /** PublicKeyAlgorithmTags values (Bouncy Castle 1.87, javap -constants), by the tag name the catalog lists. */
@@ -959,7 +964,10 @@ final class PqcSites {
       return Optional.empty();
     }
     if (isOneOf(simpleName, PGP_SIGNER_BUILDERS) || isOneOf(simpleName, PGP_KEY_PAIRS)) {
-      return matchOpenPgpCreation(path, creation, isOneOf(simpleName, PGP_SIGNER_BUILDERS), ctx);
+      return matchOpenPgpCreation(path, creation, isOneOf(simpleName, PGP_SIGNER_BUILDERS), BC_OPENPGP_PACKAGE, ctx);
+    }
+    if (isOneOf(simpleName, PGP_KEY_PACKETS)) {
+      return matchOpenPgpCreation(path, creation, false, BC_PACKET_PACKAGE, ctx);
     }
     if (simpleName.contentEquals("SSLParameters")) {
       return matchSslParameters(path, creation, ctx);
@@ -1460,10 +1468,10 @@ final class PqcSites {
    * a Bouncy Castle algorithm id. An id read at run time ({@code key.getAlgorithm()}) is not followed.
    */
   private static Optional<Request> matchOpenPgpCreation(TreePath path, NewClassTree creation,
-      boolean signer, RuleContext ctx) {
+      boolean signer, String bcPackage, RuleContext ctx) {
     @Nullable Element constructor = ctx.trees().getElement(path);
     if (constructor == null || !(constructor.getEnclosingElement() instanceof TypeElement type)
-        || !type.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)) {
+        || !type.getQualifiedName().toString().startsWith(bcPackage)) {
       return Optional.empty();
     }
     return openPgpId(path, creation, creation.getArguments(), signer, ctx);
@@ -1478,13 +1486,15 @@ final class PqcSites {
   private static Optional<Request> matchOpenPgpIdCall(TreePath path, MethodInvocationTree call,
       MemberSelectTree select, RuleContext ctx) {
     Name method = select.getIdentifier();
-    boolean signer = method.contentEquals("pgpContentSignerBuilder");
+    boolean verifier = method.contentEquals("get") && call.getArguments().size() == 2;
+    boolean signer = verifier || method.contentEquals("pgpContentSignerBuilder");
     if (!signer && !method.contentEquals("getPGPPublicKey") || call.getArguments().isEmpty()) {
       return Optional.empty();
     }
     @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
     return element != null && element.getEnclosingElement() instanceof TypeElement owner
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
+            && (!verifier || owner.getSimpleName().toString().endsWith(PGP_VERIFIER_PROVIDER))
         ? openPgpId(path, call, call.getArguments(), signer, ctx)
         : Optional.empty();
   }

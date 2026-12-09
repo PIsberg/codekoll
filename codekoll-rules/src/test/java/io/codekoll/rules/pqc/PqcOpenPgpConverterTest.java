@@ -134,6 +134,55 @@ class PqcOpenPgpConverterTest {
         """);
   }
 
+  /**
+   * {@code provider.get(keyAlgorithm, hashAlgorithm)} picks the verifier of a signature algorithm, like a
+   * signer builder (PGPContentVerifierBuilderProvider 1.87), and {@code new PublicKeyPacket(version?,
+   * algorithm, date, key)} (and PublicSubkeyPacket, in org.bouncycastle.bcpg) builds a key of that
+   * algorithm, like a key pair constructor.
+   */
+  @Test
+  void followsIdsIntoVerifierProvidersAndKeyPackets() {
+    assertTagged("org.bouncycastle.openpgp.operator.jcajce.T3", """
+        package org.bouncycastle.openpgp.operator.jcajce;
+        class T3 {
+          interface PublicKeyAlgorithmTags { int RSA_GENERAL = 1; int ECDH = 18; int ECDSA = 19; }
+          interface PGPContentVerifierBuilderProvider { Object get(int keyAlgorithm, int hashAlgorithm); }
+          static class JcaPGPContentVerifierBuilderProvider implements PGPContentVerifierBuilderProvider {
+            public Object get(int keyAlgorithm, int hashAlgorithm) { return null; }
+          }
+          static class Cache { Object get(int key, int other) { return null; } }
+          void verifiers(JcaPGPContentVerifierBuilderProvider jca, PGPContentVerifierBuilderProvider any, Cache c) {
+            jca.get(PublicKeyAlgorithmTags.RSA_GENERAL, 8); // sig
+            any.get(19, 8); // sig
+            jca.get(PublicKeyAlgorithmTags.ECDH, 8);
+            c.get(PublicKeyAlgorithmTags.ECDSA, 8);
+          }
+        }
+        """);
+    assertTagged("org.bouncycastle.bcpg.T4", """
+        package org.bouncycastle.bcpg;
+        import java.util.Date;
+        class T4 {
+          interface PublicKeyAlgorithmTags { int RSA_GENERAL = 1; int ECDH = 18; int Ed25519 = 27; }
+          static class PublicKeyPacket implements PublicKeyAlgorithmTags {
+            static final int VERSION_4 = 4;
+            PublicKeyPacket(int algorithm, Date time, Object key) {}
+            PublicKeyPacket(int version, int algorithm, Date time, Object key) {}
+          }
+          static class PublicSubkeyPacket extends PublicKeyPacket {
+            PublicSubkeyPacket(int version, int algorithm, Date time, Object key) {
+              super(version, algorithm, time, key);
+            }
+          }
+          void packets(Date time, Object key) {
+            new PublicKeyPacket(PublicKeyAlgorithmTags.RSA_GENERAL, time, key); // km
+            new PublicKeyPacket(PublicKeyPacket.VERSION_4, PublicKeyAlgorithmTags.Ed25519, time, key); // sig
+            new PublicSubkeyPacket(4, 18, time, key); // kex
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {
