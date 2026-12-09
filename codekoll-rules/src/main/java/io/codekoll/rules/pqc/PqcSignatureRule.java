@@ -54,7 +54,7 @@ public final class PqcSignatureRule extends AbstractRule {
     return "Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA, pairing-based; TLS signature "
         + "schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature "
         + "parameters and primitives; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys; "
-        + "JSch user key types and signature algorithm lists)";
+        + "PGPainless signing key types; JSch user key types and signature algorithm lists)";
   }
 
   @Override
