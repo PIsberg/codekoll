@@ -172,7 +172,7 @@ Generated from rule metadata — 133 rules.
 | `CK-PROXY-ANNOTATION-INVISIBLE` | ERROR | @Transactional/@Async/@Cacheable on a private, final, or static method |
 | `CK-PROXY-SELF-INVOKE` | WARNING | Self-invocation of a @Transactional/@Async method bypasses the proxy |
 | `CK-RECORD-BINDING-TRAP` | WARNING | @Entity record, or @ConfigurationProperties field that can never be bound |
-| `CK-SEALED-SUBTYPES-DRIFT` | WARNING | @JsonSubTypes/@XmlSeeAlso or a Gson RuntimeTypeAdapterFactory on a sealed type omits a permitted subtype |
+| `CK-SEALED-SUBTYPES-DRIFT` | WARNING | @JsonSubTypes/@XmlSeeAlso, a Gson RuntimeTypeAdapterFactory or Jackson registerSubtypes on a sealed type omits a permitted subtype |
 | `CK-SLF4J-PLACEHOLDER` | ERROR | SLF4J {} placeholder count does not match the arguments |
 | `CK-TEST-INVISIBLE` | ERROR | @Test method that is private, static, or returns a value |
 | `CK-TX-LAZY-RETURN` | WARNING | @Transactional method returns a lazy Stream or StreamingResponseBody |

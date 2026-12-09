@@ -177,6 +177,130 @@ class BindingContractRulesTest {
         """.formatted(GSON));
   }
 
+  private static final String MAPPER = """
+        static class ObjectMapper {
+          ObjectMapper registerSubtypes(Class<?>... classes) { return this; }
+          ObjectMapper registerSubtypes(NamedType... types) { return this; }
+          ObjectMapper registerModule(Object module) { return this; }
+          <T> T readValue(String json, Class<T> type) { return null; }
+        }
+        static class JsonMapper extends ObjectMapper {}
+        static class NamedType {
+          NamedType(Class<?> type) {}
+          NamedType(Class<?> type, String name) {}
+        }
+        sealed interface Shape permits Circle, Square, Triangle {}
+        record Circle(double r) implements Shape {}
+        record Square(double side) implements Shape {}
+        record Triangle(double base) implements Shape {}
+        sealed interface Animal permits Mammal {}
+        sealed interface Mammal extends Animal permits Cat, Dog {}
+        record Cat() implements Mammal {}
+        record Dog() implements Mammal {}
+      """;
+
+  /**
+   * Jackson's ObjectMapper.registerSubtypes (#134) names no base type: the base is the registered
+   * classes' outermost sealed supertype, and a permitted subtype never registered fails to read
+   * back with InvalidTypeIdException.
+   */
+  @Test
+  void jacksonRegistrationMissingAPermittedSubtypeFlagged() {
+    RuleTestHarness.assertFixture(new SealedSubtypesDriftRule(), "P4", """
+        class P4 {
+        %s
+          Shape classes(String json) throws Exception {
+            var mapper = new ObjectMapper(); // :: CK-SEALED-SUBTYPES-DRIFT
+            mapper.registerSubtypes(Circle.class, Square.class);
+            return mapper.readValue(json, Shape.class);
+          }
+          void named() {
+            JsonMapper mapper = new JsonMapper(); // :: CK-SEALED-SUBTYPES-DRIFT
+            mapper.registerSubtypes(new NamedType(Circle.class, "circle"));
+            mapper.registerSubtypes(new NamedType(Triangle.class));
+          }
+          void nested() {
+            ObjectMapper mapper = new ObjectMapper(); // :: CK-SEALED-SUBTYPES-DRIFT
+            mapper.registerSubtypes(Cat.class);
+          }
+        }
+        """.formatted(MAPPER));
+  }
+
+  /**
+   * Silent when every permitted subtype is registered, when the base lists its subtypes itself or
+   * writes class names, and whenever registrations may happen out of view: a mapper handed on,
+   * returned, given a module, or registering a computed class.
+   */
+  @Test
+  void jacksonRegistrationCompleteOrOutOfViewAllowed() {
+    RuleTestHarness.assertFixture(new SealedSubtypesDriftRule(), "N4", """
+        class N4 {
+        %s
+          @interface JsonSubTypes {
+            Type[] value();
+            @interface Type {
+              Class<?> value();
+            }
+          }
+          @interface JsonTypeInfo {
+            Id use();
+            enum Id { NAME, CLASS }
+          }
+          // The annotation check still reports the partial list, though registerSubtypes below
+          // completes it: registrations can be anywhere in the program (#208). The registration
+          // check adds no second finding for an annotated base.
+          @JsonSubTypes({@JsonSubTypes.Type(Card.class)}) // :: CK-SEALED-SUBTYPES-DRIFT
+          sealed interface Payment permits Card, Wallet {}
+          record Card() implements Payment {}
+          record Wallet() implements Payment {}
+          @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+          sealed interface Event permits Created, Deleted {}
+          record Created() implements Event {}
+          record Deleted() implements Event {}
+          interface Open {}
+          record Leaf() implements Open {}
+          private final ObjectMapper field = new ObjectMapper();
+
+          void complete() {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Circle.class, Square.class);
+            mapper.registerSubtypes(new NamedType(Triangle.class, "t"), new NamedType(Cat.class));
+            mapper.registerSubtypes(Dog.class, Leaf.class);
+          }
+          void annotatedOrClassNames() {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Wallet.class, Created.class);
+          }
+          void handedOn() {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Circle.class);
+            configure(mapper);
+          }
+          void configure(ObjectMapper mapper) {
+            mapper.registerSubtypes(Square.class, Triangle.class);
+          }
+          ObjectMapper returned() {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Circle.class);
+            return mapper;
+          }
+          void module(Object shapesModule) {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Circle.class);
+            mapper.registerModule(shapesModule);
+          }
+          void computed(Class<? extends Shape> extra) {
+            var mapper = new ObjectMapper();
+            mapper.registerSubtypes(Circle.class, extra);
+          }
+          void ofAField() {
+            field.registerSubtypes(Circle.class);
+          }
+        }
+        """.formatted(MAPPER));
+  }
+
   @Test
   void bindingContractTheTypeCannotMeetFlagged() {
     RuleTestHarness.assertFixture(new RecordBindingTrapRule(), "P2", """
