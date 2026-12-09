@@ -253,6 +253,57 @@ class PqcOpenPgpConverterTest {
         """);
   }
 
+  /**
+   * The default callbacks (1.87, javap -c): {@code withPrimaryKey()} and {@code addSigningSubkey()}
+   * generate Ed25519, {@code addEncryptionSubkey()} X25519, through KeyPairGeneratorCallback.Util and
+   * PGPKeyPairGenerator's generatePrimaryKey / generateSigningSubkey / generateEncryptionSubkey. A
+   * callback passed in chooses for itself and is not the default.
+   */
+  @Test
+  void reportsTheDefaultKeyCallbacks() {
+    assertTagged("org.bouncycastle.openpgp.api.T7", """
+        package org.bouncycastle.openpgp.api;
+        class T7 {
+          interface KeyPairGeneratorCallback {
+            final class Util {
+              static KeyPairGeneratorCallback primaryKey() { return null; }
+              static KeyPairGeneratorCallback encryptionKey() { return null; }
+              static KeyPairGeneratorCallback signingKey() { return null; }
+            }
+          }
+          abstract static class PGPKeyPairGenerator {
+            Object generatePrimaryKey() { return null; }
+            Object generateEncryptionSubkey() { return null; }
+            Object generateSigningSubkey() { return null; }
+          }
+          static class OpenPGPKeyGenerator {
+            WithPrimaryKey withPrimaryKey() { return null; }
+            WithPrimaryKey withPrimaryKey(KeyPairGeneratorCallback callback) { return null; }
+            class WithPrimaryKey {
+              WithPrimaryKey addEncryptionSubkey() { return null; }
+              WithPrimaryKey addEncryptionSubkey(KeyPairGeneratorCallback callback) { return null; }
+              WithPrimaryKey addSigningSubkey() { return null; }
+            }
+          }
+          void builder(OpenPGPKeyGenerator generator, KeyPairGeneratorCallback callback) {
+            OpenPGPKeyGenerator.WithPrimaryKey key = generator.withPrimaryKey(); // sig
+            key.addEncryptionSubkey(); // kex
+            key.addSigningSubkey(); // sig
+            generator.withPrimaryKey(callback);
+            key.addEncryptionSubkey(callback);
+          }
+          void callbacks() {
+            KeyPairGeneratorCallback.Util.primaryKey(); // sig
+            KeyPairGeneratorCallback.Util.encryptionKey(); // kex
+          }
+          void generators(PGPKeyPairGenerator pairs) {
+            pairs.generateEncryptionSubkey(); // kex
+            pairs.generateSigningSubkey(); // sig
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {

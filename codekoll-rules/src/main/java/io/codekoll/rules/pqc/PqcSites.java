@@ -389,6 +389,18 @@ final class PqcSites {
   private static final List<String> PGP_KEY_PACKETS = List.of("PublicKeyPacket", "PublicSubkeyPacket");
   /** PGPContentVerifierBuilderProvider and its Jca and Bc implementations: {@code get(keyAlgorithm, hash)}. */
   private static final String PGP_VERIFIER_PROVIDER = "PGPContentVerifierBuilderProvider";
+  /**
+   * The key a builder method generates when no callback is given, by declaring class and method
+   * (1.87, javap -c): KeyPairGeneratorCallback.Util's callbacks call PGPKeyPairGenerator's
+   * generatePrimaryKey and generateSigningSubkey (generateEd25519KeyPair) and generateEncryptionSubkey
+   * (generateX25519KeyPair); no Bc or Jca generator overrides them.
+   */
+  private static final Map<String, String> PGP_DEFAULT_KEYS = Map.of(
+      "OpenPGPKeyGenerator.withPrimaryKey", "Ed25519", "WithPrimaryKey.addSigningSubkey", "Ed25519",
+      "WithPrimaryKey.addEncryptionSubkey", "X25519",
+      "Util.primaryKey", "Ed25519", "Util.signingKey", "Ed25519", "Util.encryptionKey", "X25519",
+      "PGPKeyPairGenerator.generatePrimaryKey", "Ed25519", "PGPKeyPairGenerator.generateSigningSubkey", "Ed25519",
+      "PGPKeyPairGenerator.generateEncryptionSubkey", "X25519");
   /** Jca/BcPGPKeyConverter: the only bcpg 1.87 classes declaring getPGPPublicKey(int, ...) (javap). */
   private static final String PGP_KEY_CONVERTER = "PGPKeyConverter";
   private static final String BC_PACKAGE = "org.bouncycastle.";
@@ -816,6 +828,9 @@ final class PqcSites {
     ExpressionTree methodSelect = call.getMethodSelect();
     if (methodSelect instanceof MemberSelectTree || methodSelect instanceof IdentifierTree) {
       Optional<Request> sshd = matchOpenPgpIdCall(path, call, methodSelect, ctx);
+      if (sshd.isEmpty()) {
+        sshd = matchOpenPgpDefault(path, call, methodSelect, ctx);
+      }
       if (sshd.isEmpty()) {
         sshd = matchSshdKexList(path, call, methodSelect, ctx);
       }
@@ -1485,6 +1500,27 @@ final class PqcSites {
    * {@code implementation.pgpContentSignerBuilder(PublicKeyAlgorithmTags.ECDSA, hash)}, a signer
    * builder: Bouncy Castle OpenPGP methods that take an algorithm id, matched like the constructors.
    */
+  /**
+   * {@code generator.withPrimaryKey()}, {@code key.addEncryptionSubkey()}: a key builder method without
+   * a callback generates the algorithm its default callback names (see {@link #PGP_DEFAULT_KEYS}). The
+   * owner must be the declaring Bouncy Castle class, so a same-named method elsewhere is no site.
+   */
+  private static Optional<Request> matchOpenPgpDefault(TreePath path, MethodInvocationTree call,
+      ExpressionTree select, RuleContext ctx) {
+    if (!call.getArguments().isEmpty()
+        || !(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement method)
+        || !(method.getEnclosingElement() instanceof TypeElement owner)
+        || !owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)) {
+      return Optional.empty();
+    }
+    @Nullable String algorithm = PGP_DEFAULT_KEYS.get(owner.getSimpleName() + "." + method.getSimpleName());
+    if (algorithm == null) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.OPENPGP, algorithm)
+        .map(found -> new Request(call, RequestType.OPENPGP, List.of(new Named(algorithm, found))));
+  }
+
   private static Optional<Request> matchOpenPgpIdCall(TreePath path, MethodInvocationTree call,
       ExpressionTree select, RuleContext ctx) {
     Name method = selectedName(select);
