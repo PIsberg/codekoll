@@ -9,6 +9,7 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
@@ -19,7 +20,10 @@ import io.codekoll.rules.support.AbstractRule;
 import io.codekoll.rules.support.RuleContext;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import javax.lang.model.element.Element;
@@ -32,7 +36,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * CK-SEALED-SUBTYPES-DRIFT: a sealed type whose {@code @JsonSubTypes}/{@code @XmlSeeAlso} list,
- * or whose Gson {@code RuntimeTypeAdapterFactory} registrations, omit a permitted subtype. javac
+ * whose Gson {@code RuntimeTypeAdapterFactory} registrations, or whose Jackson
+ * {@code registerSubtypes} calls on a local mapper, omit a permitted subtype. javac
  * checks the permits clause against switches, never against the annotation or the registrations,
  * so a new subtype compiles and then fails to (de)serialize.
  */
@@ -62,8 +67,8 @@ public final class SealedSubtypesDriftRule extends AbstractRule {
 
   @Override
   public String description() {
-    return "@JsonSubTypes/@XmlSeeAlso or a Gson RuntimeTypeAdapterFactory on a sealed type omits a "
-        + "permitted subtype";
+    return "@JsonSubTypes/@XmlSeeAlso, a Gson RuntimeTypeAdapterFactory or Jackson registerSubtypes "
+        + "on a sealed type omits a permitted subtype";
   }
 
   @Override
@@ -74,14 +79,15 @@ public final class SealedSubtypesDriftRule extends AbstractRule {
         + "InvalidTypeIdException (Could not resolve type id), typically in another service or "
         + "after a deploy, when the first such message arrives. Gson's RuntimeTypeAdapterFactory has "
         + "the same gap in code: a subtype never passed to registerSubtype fails to serialize with "
-        + "JsonParseException.";
+        + "JsonParseException. Jackson's ObjectMapper.registerSubtypes has it too: a permitted "
+        + "subtype never registered fails to read back with InvalidTypeIdException.";
   }
 
   @Override
   public String fix() {
     return "Add the missing subtypes to the annotation, or drop the list and use "
         + "@JsonTypeInfo(use = Id.CLASS) if the class name may appear in the payload. For Gson, add "
-        + "a registerSubtype call for each.";
+        + "a registerSubtype call for each; for Jackson, pass each to registerSubtypes.";
   }
 
   @Override
@@ -98,6 +104,60 @@ public final class SealedSubtypesDriftRule extends AbstractRule {
           }
         }
         return super.visitClass(node, ctx);
+      }
+
+      @Override
+      public @Nullable Void visitVariable(VariableTree node, RuleContext ctx) {
+        checkJackson(node, ctx);
+        return super.visitVariable(node, ctx);
+      }
+
+      /**
+       * A local Jackson mapper ({@code new ObjectMapper()}, {@code new JsonMapper()}, ...) whose
+       * {@code registerSubtypes} calls are all in view (#134). The base is the registered classes'
+       * outermost sealed supertype, since the call names none. Not checked: a base carrying
+       * {@code @JsonSubTypes} (the annotation check covers it) or writing class names, and any
+       * mapper whose registrations may continue elsewhere: passed on, returned, stored, given a
+       * module or subtype resolver, or registering a class that is not a literal.
+       */
+      private void checkJackson(VariableTree node, RuleContext ctx) {
+        if (!(node.getInitializer() instanceof NewClassTree init)
+            || !Annotations.simpleName(init.getIdentifier()).endsWith("Mapper")
+            || !(ctx.trees().getElement(getCurrentPath()) instanceof VariableElement local)
+            || local.getKind() != ElementKind.LOCAL_VARIABLE) {
+          return;
+        }
+        TreePath method = getCurrentPath();
+        while (method != null && !(method.getLeaf() instanceof MethodTree)) {
+          method = method.getParentPath();
+        }
+        if (method == null) {
+          return;
+        }
+        Set<Element> registered = new LinkedHashSet<>();
+        if (!mapperRegistrations(method, local, registered, ctx)) {
+          return;
+        }
+        Map<TypeElement, Set<Element>> byBase = new LinkedHashMap<>();
+        for (Element type : registered) {
+          if (type instanceof TypeElement subtype) {
+            TypeElement base = outermostSealed(subtype, ctx);
+            if (base != null) {
+              byBase.computeIfAbsent(base, b -> new HashSet<>()).add(type);
+            }
+          }
+        }
+        byBase.forEach((base, listed) -> {
+          if (hasAnnotation(base, "JsonSubTypes") || writesClassNames(base)) {
+            return;
+          }
+          List<String> missing = missing(base, listed, ctx);
+          if (!missing.isEmpty()) {
+            ctx.report(node, Annotations.simpleName(init.getIdentifier()) + " registers subtypes of "
+                + "sealed " + base.getSimpleName() + " but not " + String.join(", ", missing)
+                + ": reading one back fails with InvalidTypeIdException. Register them.");
+          }
+        });
       }
 
       @Override
@@ -230,6 +290,100 @@ public final class SealedSubtypesDriftRule extends AbstractRule {
       }
     }.scan(method, null);
     return inView[0];
+  }
+
+  /** Mapper calls that can register subtypes out of view. */
+  private static final Set<String> MAPPER_ESCAPES = Set.of("registerModule", "registerModules",
+      "findAndRegisterModules", "setSubtypeResolver", "copy", "copyWith", "rebuild");
+
+  /**
+   * Collects every class {@code local} registers into {@code registered}; false when a use may
+   * register more out of view: anything but a call on the mapper, or an escaping call, or a
+   * registration that is not {@code X.class} or {@code new NamedType(X.class, ...)}.
+   */
+  private static boolean mapperRegistrations(TreePath method, VariableElement local,
+      Set<Element> registered, RuleContext ctx) {
+    boolean[] inView = {true};
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public @Nullable Void visitIdentifier(IdentifierTree node, Void unused) {
+        TreePath use = getCurrentPath();
+        if (inView[0] && local.equals(ctx.trees().getElement(use))) {
+          inView[0] = mapperUse(use, registered, ctx);
+        }
+        return super.visitIdentifier(node, unused);
+      }
+    }.scan(method, null);
+    return inView[0];
+  }
+
+  private static boolean mapperUse(TreePath use, Set<Element> registered, RuleContext ctx) {
+    TreePath select = use.getParentPath();
+    if (!(select.getLeaf() instanceof MemberSelectTree member)
+        || !(select.getParentPath().getLeaf() instanceof MethodInvocationTree call)
+        || !call.getMethodSelect().equals(member)) {
+      return false;
+    }
+    String name = member.getIdentifier().toString();
+    if (MAPPER_ESCAPES.contains(name)) {
+      return false;
+    }
+    if (!"registerSubtypes".equals(name)) {
+      return true;
+    }
+    TreePath callPath = select.getParentPath();
+    for (ExpressionTree argument : call.getArguments()) {
+      TreePath argPath = new TreePath(callPath, argument);
+      if (argument instanceof NewClassTree named
+          && "NamedType".equals(Annotations.simpleName(named.getIdentifier()))
+          && !named.getArguments().isEmpty()) {
+        argPath = new TreePath(argPath, named.getArguments().get(0));
+      }
+      @Nullable Element type = classLiteral(argPath, ctx);
+      if (type == null) {
+        return false;
+      }
+      registered.add(type);
+    }
+    return true;
+  }
+
+  /** The outermost sealed type reached through sealed supertypes, or null when none is sealed. */
+  private static @Nullable TypeElement outermostSealed(TypeElement type, RuleContext ctx) {
+    @Nullable TypeElement base = null;
+    TypeElement current = type;
+    for (int depth = 0; depth < 16; depth++) {
+      @Nullable TypeElement parent = null;
+      List<TypeMirror> supertypes = new ArrayList<>(current.getInterfaces());
+      supertypes.add(current.getSuperclass());
+      for (TypeMirror supertype : supertypes) {
+        if (ctx.types().asElement(supertype) instanceof TypeElement candidate
+            && candidate.getModifiers().contains(Modifier.SEALED)) {
+          parent = candidate;
+          break;
+        }
+      }
+      if (parent == null) {
+        return base;
+      }
+      base = parent;
+      current = parent;
+    }
+    return base;
+  }
+
+  private static boolean hasAnnotation(TypeElement type, String simpleName) {
+    return type.getAnnotationMirrors().stream().anyMatch(mirror ->
+        mirror.getAnnotationType().asElement().getSimpleName().contentEquals(simpleName));
+  }
+
+  /** {@link #serializesClassName} for a type seen as an element rather than a tree. */
+  private static boolean writesClassNames(TypeElement type) {
+    return type.getAnnotationMirrors().stream().anyMatch(mirror ->
+        mirror.getAnnotationType().asElement().getSimpleName().contentEquals("JsonTypeInfo")
+            && mirror.getElementValues().entrySet().stream().anyMatch(e ->
+                e.getKey().getSimpleName().contentEquals("use")
+                    && e.getValue().toString().endsWith("CLASS")));
   }
 
   /** Whether {@code expression} is an argument of a {@code registerTypeAdapterFactory} call. */

@@ -181,7 +181,11 @@ final class PqcGuidance {
   /** Advice for a quantum-vulnerable OpenPGP algorithm choice, by its role. */
   static String openPgp(List<String> names, Role role) {
     String written = String.join(", ", names);
-    String support = " Bouncy Castle generates the post-quantum algorithms only for version 6 keys (it "
+    String pgpainless = names.stream().anyMatch(name -> name.startsWith(PqcSites.PGPAINLESS))
+        ? " PGPainless 2.0.5 has no post-quantum KeyType or key ring template: build such a key with "
+            + "PGPainless._buildKey(), which returns Bouncy Castle's OpenPGPKeyGenerator."
+        : "";
+    String support = pgpainless + " Bouncy Castle generates the post-quantum algorithms only for version 6 keys (it "
         + "cites RFC 9980, 3.5); only generateMLKEM768X25519KeyPair() may also add a subkey to a version 4 "
         + "key. Correspondents' OpenPGP software must support these algorithms before they can read or "
         + "verify what you produce.";
@@ -260,9 +264,24 @@ final class PqcGuidance {
         + "Apache SSHD 2.20.1 offers mlkem768x25519-sha256 (ML-KEM-768 with X25519) and "
         + "sntrup761x25519-sha512: put one first in the list and keep " + written + " as fallback, or "
         + (configured
-            ? "remove the configureKeyExchanges call to keep SSHD's defaults, which lead with both."
+            ? "remove the configureKeyExchanges call, or the KexAlgorithms property it reads, to keep SSHD's "
+                + "defaults, which lead with both."
             : "keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both.")
         + sshdRuntime(configured);
+  }
+
+  /**
+   * Advice for {@code BuiltinDHFactories.VALUES} handed on as a list: its order is the enum's, so it
+   * cannot be reordered, only replaced.
+   */
+  static String sshdValuesOrder(List<String> ahead, String postQuantum) {
+    String written = String.join(", ", ahead);
+    return "BuiltinDHFactories.VALUES lists every key exchange in declaration order, so " + written
+        + (ahead.size() == 1 ? " comes" : " come") + " before the post-quantum key exchange " + postQuantum
+        + ": an SSH client takes the first entry of its list that the server also supports, so the key "
+        + "exchange stays classical and recorded sessions can be decrypted later. Use "
+        + "BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with mlkem768x25519 and sntrup761x25519, or a "
+        + "list that starts with " + postQuantum + "." + sshdRuntime(false);
   }
 
   /** Advice for an SSHD key exchange list with classical entries ahead of a post-quantum one. */

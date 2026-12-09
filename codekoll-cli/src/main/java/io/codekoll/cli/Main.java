@@ -12,6 +12,7 @@ import io.codekoll.report.ConsoleReporter;
 import io.codekoll.report.JsonReporter;
 import io.codekoll.report.PathRenderer;
 import io.codekoll.report.Reporter;
+import io.codekoll.report.RunMetadata;
 import io.codekoll.report.SarifReporter;
 import io.codekoll.workspace.ConfigException;
 import io.codekoll.workspace.ConfigLoader;
@@ -25,12 +26,16 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
@@ -77,9 +82,44 @@ public final class Main implements Callable<Integer> {
   private @Nullable String classpath;
 
   @Option(names = "--resolve", paramLabel = "<mode>",
-      description = "Classpath strategy: discover, none (default: discover). "
-          + "build and auto arrive with the trust gate.")
+      description = "Classpath strategy: discover, build, auto, none (default: discover). "
+          + "build runs the repository's own Maven or Gradle, which executes its code.")
   private @Nullable String resolve;
+
+  @Option(names = "--allow-build-execution",
+      description = "Permit running the repository's build tool to resolve its classpath "
+          + "(enables --resolve build, and build for --resolve auto).")
+  private boolean allowBuildExecution;
+
+  @Option(names = "--resolve-online",
+      description = "Let the build tool reach the network (default: offline).")
+  private boolean resolveOnline;
+
+  @Option(names = "--resolve-timeout", paramLabel = "<dur>",
+      description = "Bound on the whole build-tool resolution, e.g. 120s or 2m (default: 120s).")
+  private @Nullable String resolveTimeout;
+
+  /** What the run was allowed to resolve with, and what resolving did, for the SARIF invocation. */
+  private String resolveModeName = "discover";
+  private final List<String> resolveCommands = new ArrayList<>();
+  private final List<String> resolveFailures = new ArrayList<>();
+
+  @Option(names = "--module-classpath", paramLabel = "<unit>=<cp>",
+      description = "Classpath appended to one unit's resolved classpath, the unit named as "
+          + "--print-workspace prints it. Repeatable.")
+  private List<String> moduleClasspath = new ArrayList<>();
+
+  @Option(names = "--no-cache",
+      description = "Neither read nor write the build classpath cache.")
+  private boolean noCache;
+
+  @Option(names = "--refresh-cache",
+      description = "Run the build even when its classpath is cached, and cache the new result.")
+  private boolean refreshCache;
+
+  @Option(names = "--yes",
+      description = "Run the build tool without asking first, even in an interactive terminal.")
+  private boolean yes;
 
   @Option(names = "--release", paramLabel = "<n>",
       description = "Override the detected language level for all units.")
@@ -145,6 +185,36 @@ public final class Main implements Callable<Integer> {
   @Spec
   private CommandSpec spec;
 
+  private final ProcessRunner processRunner;
+  private final Confirmation confirmation;
+  private final @Nullable Path cacheDir;
+  private final Path userHome;
+
+  /** The real thing: processes, the console, and the user's cache directory. */
+  public Main() {
+    this(new SystemProcessRunner(), new ConsoleConfirmation(), userCacheDir());
+  }
+
+  /** Tests swap the build tool and the terminal; nothing else differs. */
+  Main(ProcessRunner processRunner, Confirmation confirmation, @Nullable Path cacheDir) {
+    this(processRunner, confirmation, cacheDir, Path.of(System.getProperty("user.home")));
+  }
+
+  /** And the home directory whose Maven and Gradle settings key the classpath cache. */
+  Main(ProcessRunner processRunner, Confirmation confirmation, @Nullable Path cacheDir,
+      Path userHome) {
+    this.processRunner = processRunner;
+    this.confirmation = confirmation;
+    this.cacheDir = cacheDir;
+    this.userHome = userHome;
+  }
+
+  /** {@code $GRADLE_USER_HOME}, else {@code ~/.gradle}, as Gradle itself resolves it. */
+  private Path gradleUserHome() {
+    String env = System.getenv("GRADLE_USER_HOME");
+    return env == null || env.isBlank() ? userHome.resolve(".gradle") : Path.of(env);
+  }
+
   // The CLI is the one component allowed to write to stdout/stderr (ArchUnit-enforced);
   // this startup error precedes the output writer's creation.
   @Override
@@ -200,14 +270,26 @@ public final class Main implements Callable<Integer> {
     Workspace workspace;
     List<Rule> rules;
     Map<String, Severity> severityOverrides;
+    boolean build;
+    Duration buildTimeout;
+    Map<String, List<Path>> perUnit;
     try {
+      build = buildExecutionAllowed(settings);
+      buildTimeout = BuildClasspath.parseTimeout(
+          settings.string("resolve.timeout", resolveTimeout, "120s"));
       workspace = new WorkspaceDiscovery(options(settings)).discover(paths);
+      perUnit = moduleClasspaths(workspace);
       rules = settings.select(allRules, ruleIds, packs);
       severityOverrides = settings.severityOverrides(allRules);
     } catch (ConfigException | IllegalArgumentException e) {
       out.println(e.getMessage());
       return 2;
     }
+    resolveModeName = build ? "build" : resolveMode(settings).name().toLowerCase(Locale.ROOT);
+    if (build) {
+      workspace = resolveByBuild(workspace, buildTimeout);
+    }
+    workspace = withModuleClasspaths(workspace, perUnit);
 
     if (printWorkspace) {
       printWorkspace(workspace, out);
@@ -227,7 +309,7 @@ public final class Main implements Callable<Integer> {
     }
 
     AnalysisResult result = applyOverrides(analyze(workspace, rules), severityOverrides);
-    reporter(workspace, settings, rules).report(result.findings(), out);
+    reporter(workspace, settings, rules, result).report(result.findings(), out);
     reportDiagnostics(workspace, result);
     configDiagnostics.forEach(this::warn);
     settings.notes().forEach(this::warn);
@@ -266,6 +348,19 @@ public final class Main implements Callable<Integer> {
    * this is the only configuration codekoll reads from outside the repository, and it is also the
    * only place allowed to enable build execution (CLI-SPEC §4.3).
    */
+  /**
+   * Codekoll's directory under the user cache ({@code $XDG_CACHE_HOME/codekoll}, else
+   * {@code ~/.cache/codekoll}), where build approvals are remembered (CLI-SPEC §4.2, §4.3).
+   */
+  private static @Nullable Path userCacheDir() {
+    String xdg = System.getenv("XDG_CACHE_HOME");
+    if (xdg != null && !xdg.isBlank()) {
+      return Path.of(xdg, "codekoll");
+    }
+    String home = System.getProperty("user.home");
+    return home == null || home.isBlank() ? null : Path.of(home, ".cache", "codekoll");
+  }
+
   private static @Nullable Path userConfigDir() {
     String xdg = System.getenv("XDG_CONFIG_HOME");
     if (xdg != null && !xdg.isBlank()) {
@@ -295,20 +390,183 @@ public final class Main implements Callable<Integer> {
   }
 
   /**
-   * {@code build} and {@code auto} parse but are refused: both invoke the target repository's own
-   * build tool, which is gated on the trust rules of CLI-SPEC §4.3 and does not exist yet.
-   * Accepting them silently as {@code discover} would be the quiet failure that gate exists to
-   * prevent.
+   * The mode discovery runs in. Discovery is hermetic whatever was asked for: {@code build} and
+   * {@code auto} discover first, and {@link #resolveByBuild} lays the build's classpath over the
+   * result, so a build that fails leaves exactly the {@code discover} answer.
    */
   private ResolveMode resolveMode(Settings settings) {
-    String requested = settings.string("resolve.mode", resolve, "discover");
-    ResolveMode mode = ResolveMode.parse(requested);
-    if (mode == ResolveMode.BUILD || mode == ResolveMode.AUTO) {
-      throw new IllegalArgumentException(
-          "resolve mode '" + requested + "' is not implemented yet; use discover or none, or pass "
-              + "--classpath explicitly");
+    return requestedMode(settings) == ResolveMode.NONE ? ResolveMode.NONE : ResolveMode.DISCOVER;
+  }
+
+  private @Nullable ResolveMode requestedMode(Settings settings) {
+    String requested = settings.string("resolve.mode", resolve, "");
+    return requested.isEmpty() ? null : ResolveMode.parse(requested);
+  }
+
+  /**
+   * The CLI-SPEC §4.3 trust gate: whether this run may execute the repository's build tool.
+   *
+   * <p>Only the person running codekoll can say yes: {@code --resolve build},
+   * {@code --allow-build-execution}, or {@code resolve.mode} in their own config or a
+   * {@code --config} file they named. The repository's {@code codekoll.toml} cannot, because
+   * {@link ConfigLoader} rejects {@code build} and {@code auto} there before this is reached. An
+   * explicit {@code discover} or {@code none} wins over {@code --allow-build-execution}, and
+   * {@code auto} builds only with it.
+   */
+  private boolean buildExecutionAllowed(Settings settings) {
+    ResolveMode mode = requestedMode(settings);
+    if (mode == null) {
+      return allowBuildExecution;
     }
-    return mode;
+    return switch (mode) {
+      case BUILD -> true;
+      case AUTO -> allowBuildExecution;
+      case DISCOVER, NONE -> false;
+    };
+  }
+
+  /**
+   * Runs the build tool for the classpath, after asking the first time in a terminal. Every way
+   * this does not happen (no build file, a no at the prompt, a failed build) is a diagnostic and
+   * leaves the discovered classpath, never an error.
+   */
+  private Workspace resolveByBuild(Workspace workspace, Duration timeout) {
+    List<String> diagnostics = new ArrayList<>(workspace.diagnostics());
+    List<BuildClasspath.Plan> plans;
+    try {
+      plans = BuildClasspath.plan(workspace, resolveOnline);
+    } catch (IOException e) {
+      diagnostics.add("resolve: could not prepare the build (" + e.getMessage()
+          + "); falling back to discover");
+      resolveFailures.add("resolve: could not prepare the build");
+      return withDiagnostics(workspace, diagnostics);
+    }
+    if (plans.isEmpty()) {
+      diagnostics.add("resolve: no Maven or Gradle build at " + workspace.repoRoot()
+          + "; nothing to run, falling back to discover");
+      resolveFailures.add("resolve: no Maven or Gradle build to run");
+      return withDiagnostics(workspace, diagnostics);
+    }
+    ClasspathCache cache = noCache ? ClasspathCache.none()
+        : new ClasspathCache(cacheDir, workspace.repoRoot(), !refreshCache, userHome,
+            gradleUserHome(), System.getenv());
+    Map<Path, List<Path>> cached = new HashMap<>();
+    List<BuildClasspath.Plan> toRun = new ArrayList<>();
+    for (BuildClasspath.Plan plan : plans) {
+      Optional<Map<Path, List<Path>>> hit = cache.read(plan);
+      if (hit.isPresent()) {
+        cached.putAll(hit.get());
+        BuildClasspath.discard(plan);
+        if (verbose) {
+          diagnostics.add("resolve: " + BuildClasspath.where(plan) + ": classpath from the cache");
+        }
+      } else {
+        toRun.add(plan);
+      }
+    }
+    if (toRun.size() < plans.size()) {
+      diagnostics.add("resolve: classpath of " + (plans.size() - toRun.size()) + " of " + plans.size()
+          + " build(s) from the cache; --refresh-cache runs them again");
+    }
+    plans = toRun;
+    BuildApprovals approvals = new BuildApprovals(cacheDir, workspace.repoRoot());
+    boolean allApproved = plans.stream()
+        .allMatch(p -> approvals.approved(p.directory(), p.executable()));
+    if (!yes && confirmation.interactive() && !allApproved) {
+      StringBuilder question = new StringBuilder(256)
+          .append("codekoll is about to run the build tool of ")
+          .append(printable(workspace.repoRoot().toString()))
+          .append(", which executes code from that repository:").append(System.lineSeparator());
+      for (BuildClasspath.Plan plan : plans) {
+        question.append("  in ").append(printable(plan.directory().toString())).append(": ")
+            .append(printable(plan.commandLine())).append(System.lineSeparator());
+      }
+      if (!confirmation.confirm(question.append("Run it? [y/N] ").toString())) {
+        plans.forEach(BuildClasspath::discard);
+        diagnostics.add("resolve: build declined at the prompt; falling back to discover");
+        resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
+        return withDiagnostics(workspace, diagnostics);
+      }
+      plans.forEach(p -> approvals.approve(p.directory(), p.executable()));
+    }
+    if (verbose) {
+      plans.forEach(p -> diagnostics.add("resolve: running " + p.commandLine() + " in "
+          + p.directory()));
+    }
+    plans.forEach(p -> resolveCommands.add(p.reportedCommandLine()));
+    BuildClasspath classpath = new BuildClasspath(processRunner);
+    Workspace resolved = classpath.apply(withDiagnostics(workspace, diagnostics), plans, cached,
+        timeout, cache);
+    resolveFailures.addAll(classpath.failures());
+    return resolved;
+  }
+
+  /**
+   * Repository-supplied text (directory names, wrapper paths) made safe to print in the
+   * confirmation: every C0 and C1 control character, ESC and CR included, becomes {@code ?}, so a
+   * directory name cannot clear the screen or rewrite the command line the user is approving.
+   */
+  static String printable(String text) {
+    StringBuilder sb = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      sb.append(c < 0x20 || (c >= 0x7f && c <= 0x9f) ? '?' : c);
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Parses {@code --module-classpath} against the discovered units, before any build runs, so a
+   * misspelt unit is a usage error rather than a classpath that silently applies to nothing.
+   */
+  private Map<String, List<Path>> moduleClasspaths(Workspace workspace) {
+    Map<String, List<Path>> perUnit = new LinkedHashMap<>();
+    for (String value : moduleClasspath) {
+      int eq = value.indexOf('=');
+      if (eq <= 0) {
+        throw new IllegalArgumentException("--module-classpath: expected <unit>=<classpath>, got '"
+            + value + "'");
+      }
+      String unit = value.substring(0, eq);
+      if (workspace.units().stream().noneMatch(u -> u.name().equals(unit))) {
+        throw new IllegalArgumentException("--module-classpath: no unit named '" + unit
+            + "'; the units are " + String.join(", ",
+                workspace.units().stream().map(SourceUnit::name).toList())
+            + " (see --print-workspace)");
+      }
+      List<Path> entries = perUnit.computeIfAbsent(unit, u -> new ArrayList<>());
+      for (String part : value.substring(eq + 1).split(java.io.File.pathSeparator, -1)) {
+        if (!part.isBlank()) {
+          entries.add(Path.of(part.strip()));
+        }
+      }
+    }
+    return perUnit;
+  }
+
+  /** Appends each unit's {@code --module-classpath} after whatever the strategy resolved. */
+  private static Workspace withModuleClasspaths(Workspace workspace, Map<String, List<Path>> perUnit) {
+    if (perUnit.isEmpty()) {
+      return workspace;
+    }
+    List<SourceUnit> units = new ArrayList<>(workspace.units().size());
+    for (SourceUnit unit : workspace.units()) {
+      List<Path> extra = perUnit.get(unit.name());
+      if (extra == null) {
+        units.add(unit);
+      } else {
+        List<Path> entries = new ArrayList<>(unit.classpath());
+        extra.stream().filter(p -> !entries.contains(p)).forEach(entries::add);
+        units.add(unit.withClasspath(entries));
+      }
+    }
+    return new Workspace(workspace.repoRoot(), workspace.buildSystem(), units,
+        workspace.sourcePath(), workspace.diagnostics());
+  }
+
+  private static Workspace withDiagnostics(Workspace workspace, List<String> diagnostics) {
+    return new Workspace(workspace.repoRoot(), workspace.buildSystem(), workspace.units(),
+        workspace.sourcePath(), diagnostics);
   }
 
   private PathRenderer pathRenderer(Workspace workspace, Settings settings) {
@@ -317,13 +575,27 @@ public final class Main implements Callable<Integer> {
         : workspace::relativize;
   }
 
-  private Reporter reporter(Workspace workspace, Settings settings, List<Rule> rules) {
+  private Reporter reporter(Workspace workspace, Settings settings, List<Rule> rules,
+      AnalysisResult result) {
     PathRenderer renderer = pathRenderer(workspace, settings);
     return switch (settings.string("report.format", format, "console")) {
       case "json" -> new JsonReporter(renderer);
-      case "sarif" -> new SarifReporter(renderer, rules);
+      case "sarif" -> new SarifReporter(renderer, rules, runMetadata(workspace, result));
       default -> new ConsoleReporter(renderer);
     };
+  }
+
+  /** What this run did, for the SARIF invocation (CLI-SPEC §7.3). */
+  private RunMetadata runMetadata(Workspace workspace, AnalysisResult result) {
+    Attribution attribution = result.attribution();
+    return new RunMetadata(version(), resolveModeName, workspace.units().size(),
+        attribution.attributed(), attribution.discovered(), attribution.coveragePercent(),
+        resolveCommands, resolveFailures);
+  }
+
+  private static String version() {
+    String v = Main.class.getPackage().getImplementationVersion();
+    return v == null ? "dev" : v;
   }
 
   /** Effective settings that {@code --print-config} exists to make visible. */
@@ -581,8 +853,7 @@ public final class Main implements Callable<Integer> {
   static final class Version implements CommandLine.IVersionProvider {
     @Override
     public String[] getVersion() {
-      String v = Main.class.getPackage().getImplementationVersion();
-      return new String[] {"codekoll " + (v == null ? "dev" : v)};
+      return new String[] {"codekoll " + version()};
     }
   }
 }

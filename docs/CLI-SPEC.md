@@ -151,6 +151,11 @@ skipped as `uses a type that does not resolve: <name>` and counted in the footer
 `--classpath <cp>` (existing flag) is always *appended* to whatever a strategy produced, so the
 manual escape hatch composes instead of competing. A repeatable
 `--module-classpath <unitSelector>=<cp>` sets a classpath for one unit in a multi-module repo.
+**Implemented (#202):** the selector is the unit name `--print-workspace` prints (`.` for a
+single-module repo); the entries are appended to that unit after the strategy's and the build's
+entries and after `--classpath`. A value without `=` or naming no discovered unit is a usage
+error (exit 2) that lists the units, raised before any build runs. Command line only; there is
+no config key for it.
 
 ### 4.2 Build-tool invocation
 
@@ -169,6 +174,52 @@ manual escape hatch composes instead of competing. A repeatable
   keyed by the mtime+size of the unit's build files. `--no-cache` bypasses; `--refresh-cache`
   rewrites.
 
+**Implemented (#125), with these specifics.** One invocation per build, not per repository: a
+Maven unit's build is the highest directory reached through parents that all have a `pom.xml`,
+a Gradle unit's is the highest directory with a `settings.gradle(.kts)` (else its own), so a
+repository of independent builds (examples, tools, a separate reactor) gets one each, run in
+directory order within the one `--resolve-timeout` budget; a build the budget no longer covers
+is not started and says so. On vibetags (31 units in about 25 builds, none at the root) this
+took the run from 35 % to 99 % type-checked (1 of 891 files left) in 86 s. Maven runs as
+`mvn -q -B --offline --fail-at-end dependency:build-classpath -DincludeScope=test
+-Dmdep.outputFile=<tmp>/${project.artifactId}.txt`; Maven expands the placeholder per module, so
+each module's classpath lands in its own file outside the repository, and codekoll matches it to
+a unit by the artifact id in that unit's `pom.xml` (two modules of one build sharing an
+artifact id are left to discovery). `--fail-at-end` keeps one module's failure from costing the others their
+classpath; a module that got none keeps its discovered classpath and is named in a diagnostic.
+Gradle runs as `gradle -q --no-daemon --offline --project-cache-dir <tmp> --init-script <tmp>
+-Pcodekoll.out=<tmp> codekollClasspath`: no daemon left running after codekoll exits, and no
+`.gradle` directory written into the repository. The build's entries come first on a unit's
+classpath, followed by what discovery found and then `--classpath`. Every outcome is a line on
+stderr prefixed `workspace: resolve:`, also shown by `--print-workspace`.
+
+**Classpath cache (#201), with these specifics.** One entry per build root rather than per unit,
+since one run resolves a whole build: `<cache>/classpath/<repo-hash>/<build-hash>.txt`, where
+`<cache>` is `${XDG_CACHE_HOME:-~/.cache}/codekoll`. The key is a SHA-256 of the build
+definitions' *content* rather than their mtime+size (a checkout or a copy changes mtimes without
+changing the build): poms, Gradle scripts and properties, version catalogs, everything under
+`.mvn/`, `gradle/` and `buildSrc/`, and every file of a nested Gradle build with its own
+settings file (a `build-logic` convention plugin can add dependencies); a directory named like
+build output is skipped only next to a build file and when it holds none itself. The executable
+and `--resolve-online` are part of the key, and an entry whose jars no longer all exist is a miss.
+Only a run that exits 0 is written. A build served from the cache runs nothing, so it is not asked
+about at the §4.3 prompt; a line says how many builds came from the cache (`--verbose` names
+them). `--no-cache` neither reads nor writes, `--refresh-cache` runs every build and rewrites its
+entry. A cache directory inside the repository is never used, so a repository cannot plant a
+classpath. Since #206 the key also holds every parent pom outside the build root that a pom
+inside it reaches through `<parent><relativePath>` (default `../pom.xml`; an empty
+`<relativePath/>` is not followed, since Maven then takes the parent from a repository), and the
+user-level settings of the build's tool: `~/.m2/settings.xml` for Maven; `gradle.properties`,
+`init.gradle(.kts)` and every file in `init.d/` under `$GRADLE_USER_HOME` (else `~/.gradle`)
+for Gradle. A file created or deleted there counts as a change. Since #207 it also holds the
+Maven installation's own `conf/settings.xml` (next to the real path of `bin/mvn`, so an
+upgrade behind a `current` link is a change too; not found for a bare `mvn` or a wrapper) and
+the variables the build inherits that change resolution: `MAVEN_ARGS`, `MAVEN_OPTS`,
+`JAVA_HOME` and `JAVA_TOOL_OPTIONS` for Maven; `GRADLE_OPTS`, `JAVA_OPTS`, `JAVA_HOME`,
+`JAVA_TOOL_OPTIONS` and every `ORG_GRADLE_PROJECT_*` for Gradle. Other variables are not keyed,
+so a changing `PWD` does not defeat the cache; use `--refresh-cache` after changing one that
+matters.
+
 ### 4.3 Trust — mandatory
 
 **Invoking the target repository's build tool executes arbitrary code from that repository**
@@ -186,6 +237,20 @@ codekoll must not do it by surprise. Therefore:
   cannot silently pull artifacts.
 - The chosen mode, the commands run, and their outcome appear in `--verbose` output and in the
   JSON/SARIF run metadata (§7.3).
+
+**Implemented (#125)**; the SARIF run metadata since #203 (§7.3), the JSON `run` object not yet
+(§7.4). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
+stored as one SHA-256 (digests only, no path text) over the build directory's real path, the
+executable, and a fingerprint of every regular file in the repository outside `.git`. Narrower
+sets were each bypassable (a Gradle script applying a file from `build/`, an included build's
+plain sources, a pom loading plugins from a `file://` repository committed next to it), so any
+change asks again, including a rebuild that rewrites `target/` or `build/`. Symbolic links are
+followed; a walk that fails or passes 50 000 files leaves no fingerprint, and the question is
+asked every run; one question lists every build the run would start, with control characters in
+repository paths shown as `?` so a directory name cannot rewrite what the user approves. A no falls back to `discover`. An explicit `--resolve discover` or `none` wins over
+`--allow-build-execution`; a `--config` file the user names counts as the user's own config.
+Tests: `BuildResolutionCliTest` (every way a process is not started, with a recording fake in
+place of the build tool) and `BuildToolIntegrationTest` (real Maven and Gradle).
 
 ---
 
@@ -245,9 +310,8 @@ is wrong for a multi-module repo (different classpaths) and unbounded in memory.
   that does not resolve, and other for the rest (a type mismatch). When syntax errors or other
   errors occurred, the footer adds a line before the hint, for example
   `  Not a missing dependency: 2 files with a syntax error, 1 file with another compile error. --verbose names them.`;
-  a run whose every skip is a missing symbol prints no such line. The hint will name
-  `--resolve build` once Milestone 13 makes it available; until then `--classpath` is the only
-  remedy, so that is what it names. ASCII only, because the old per-file line's em dash came
+  a run whose every skip is a missing symbol prints no such line. The hint names both remedies,
+  `--classpath` and `--resolve build`, and says the second runs the repository's build tool. ASCII only, because the old per-file line's em dash came
   out as a replacement character on a Windows console.
 
 - `--min-attribution <pct>` (default `0`, i.e. off) makes the run exit `2` when coverage falls
@@ -295,6 +359,19 @@ repo root, build system and unit count under `--verbose`, and the §6 attributio
   do not overwrite each other's code-scanning results.
 - `invocation` records: codekoll version, resolve mode, attribution coverage, unit count,
   `executionSuccessful`, and any resolution failures as `toolExecutionNotifications`.
+  **Implemented (#203)** as `runs[0].invocations[0]`: `executionSuccessful` (always true, since a
+  report is written only after the analysis finished; thresholds decide the exit code after it),
+  `toolExecutionNotifications` (one warning per resolution failure: a build that failed, timed
+  out, could not start or ran out of budget, a declined prompt, no build to run; each a summary
+  naming the build, its repository-relative directory and the outcome, never the build tool's
+  output, which can hold a repository password or local paths and stays on stderr), and
+  `properties` with `codekollVersion`, `resolveMode` (what the run was allowed to do, so a build
+  that fell back to discovery still says `build`), `unitCount`, `attribution`
+  (`attributedFiles`, `discoveredFiles`, `percent`, rounded down as in the footer) and
+  `buildCommands` (the command lines run, with the executable by file name and the temp directory
+  as `<tmp>`; a build served from the classpath cache ran nothing). The driver also carries
+  `version`, from the jar manifest's `Implementation-Version` (`dev` when run from classes). Not yet: the JSON `run` object of §7.4, which turns the
+  JSON output from an array into an object and so changes its shape for every consumer.
 - `partialFingerprints.codekollBaselineId/v1` = the baseline identity of §8, so GitHub can track
   a finding across line-number churn.
 - Rule metadata (`description`, `explanation`, `fix`) already flows from the `Rule` SPI; add
@@ -398,8 +475,8 @@ the registry. `--print-config` dumps the fully merged effective configuration wi
 of each value, which is the first thing to ask for in a bug report.
 
 **A key the schema defines but the current build does not act on is reported, not ignored.**
-`report.baseline` (15), `resolve.timeout` (13) and
-`rules.rule-path` (the second half of 12) all parse today and print a stderr note naming the
+`report.baseline` (15) and
+`rules.rule-path` (the second half of 12) both parse today and print a stderr note naming the
 milestone they arrive in. Accepting `baseline` in silence would tell a user their findings are
 being filtered against a file nothing reads.
 
@@ -427,10 +504,10 @@ Compilation
   --classpath <cp>          appended to every unit's resolved classpath
   --module-classpath <u>=<cp>   per-unit classpath (repeatable)
   --resolve <mode>          discover|build|auto|none            (default discover)
-                            build and auto are refused until the §4.3 trust gate exists
   --allow-build-execution   permit invoking the target's build tool (see --resolve build)
   --resolve-online          allow the build tool to hit the network (implies not --offline)
   --resolve-timeout <dur>   default 120s
+  --yes                     run the build tool without the first-time question (§4.3)
   --batch-size <n>          files per javac invocation           (default 2000)
   --timeout <dur>           bound the whole run
 

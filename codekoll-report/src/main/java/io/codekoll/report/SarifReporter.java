@@ -7,6 +7,7 @@ import java.io.PrintWriter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * SARIF 2.1.0 output for GitHub code scanning, the VS Code SARIF viewer, and CI annotators.
@@ -21,6 +22,7 @@ public final class SarifReporter implements Reporter {
 
   private final PathRenderer paths;
   private final Map<String, Rule> rules;
+  private final @Nullable RunMetadata run;
 
   /** Reports absolute paths, with no rule metadata. */
   public SarifReporter() {
@@ -43,11 +45,23 @@ public final class SarifReporter implements Reporter {
    *     so code scanning can filter by pack. An unknown rule id still gets a minimal descriptor.
    */
   public SarifReporter(PathRenderer paths, List<Rule> rules) {
+    this(paths, rules, null);
+  }
+
+  /**
+   * @param paths how file paths are rendered
+   * @param rules the loaded rules, as for {@link #SarifReporter(PathRenderer, List)}
+   * @param run what the run did, written as the run's one {@code invocation} and the driver's
+   *     {@code version}; null writes no invocation
+   */
+  public SarifReporter(PathRenderer paths, List<Rule> rules, @Nullable RunMetadata run) {
+    this.run = run;
     this.paths = paths;
     Map<String, Rule> byId = new LinkedHashMap<>();
     rules.forEach(rule -> byId.put(rule.id().value(), rule));
     this.rules = Map.copyOf(byId);
   }
+
 
   @Override
   public void report(List<Finding> findings, PrintWriter out) {
@@ -62,6 +76,9 @@ public final class SarifReporter implements Reporter {
     out.println("  \"runs\": [{");
     out.println("    \"tool\": {\"driver\": {");
     out.println("      \"name\": \"codekoll\",");
+    if (run != null) {
+      out.println("      \"version\": \"" + escape(run.toolVersion()) + "\",");
+    }
     out.println("      \"informationUri\": \"https://github.com/codekoll/codekoll\",");
     out.println("      \"rules\": [");
     List<Finding> exemplars = List.copyOf(ruleExemplar.values());
@@ -85,6 +102,9 @@ public final class SarifReporter implements Reporter {
     }
     out.println("      ]");
     out.println("    }},");
+    if (run != null) {
+      invocation(run, out);
+    }
     out.println("    \"results\": [");
     for (int i = 0; i < findings.size(); i++) {
       Finding f = findings.get(i);
@@ -104,6 +124,36 @@ public final class SarifReporter implements Reporter {
     out.println("  }]");
     out.println("}");
     out.flush();
+  }
+
+  /**
+   * The run's one invocation (CLI-SPEC §7.3). {@code executionSuccessful} is true because a report
+   * is written only once the analysis has finished; thresholds such as {@code --min-attribution}
+   * decide the exit code afterwards, and the attribution counts here are what they judge.
+   */
+  private static void invocation(RunMetadata run, PrintWriter out) {
+    out.println("    \"invocations\": [{");
+    out.println("      \"executionSuccessful\": true,");
+    out.print("      \"toolExecutionNotifications\": [");
+    for (int i = 0; i < run.notifications().size(); i++) {
+      out.print((i == 0 ? "" : ", ") + "{\"level\": \"warning\", \"message\": {\"text\": \""
+          + escape(run.notifications().get(i)) + "\"}}");
+    }
+    out.println("],");
+    out.println("      \"properties\": {");
+    out.println("        \"codekollVersion\": \"" + escape(run.toolVersion()) + "\",");
+    out.println("        \"resolveMode\": \"" + escape(run.resolveMode()) + "\",");
+    out.println("        \"unitCount\": " + run.unitCount() + ",");
+    out.println("        \"attribution\": {\"attributedFiles\": " + run.attributedFiles()
+        + ", \"discoveredFiles\": " + run.discoveredFiles() + ", \"percent\": "
+        + run.attributionPercent() + "},");
+    StringBuilder commands = new StringBuilder();
+    for (String command : run.buildCommands()) {
+      commands.append(commands.isEmpty() ? "" : ", ").append('"').append(escape(command)).append('"');
+    }
+    out.println("        \"buildCommands\": [" + commands + "]");
+    out.println("      }");
+    out.println("    }],");
   }
 
   private static String sarifLevel(Severity severity) {

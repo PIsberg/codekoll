@@ -67,7 +67,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
     return "Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, pairing-based, classical "
         + "TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle "
         + "and Nimbus classes, Tink hybrid encryption parameters and primitives, Apache SSHD key exchange, "
-        + "Bouncy Castle OpenPGP encryption keys, JSch kex settings)";
+        + "Bouncy Castle OpenPGP encryption keys, PGPainless key types and key ring templates, "
+        + "JSch kex settings)";
   }
 
   @Override
@@ -240,6 +241,9 @@ public final class PqcKeyExchangeRule extends AbstractRule {
           if (named.classification() instanceof Classification.PostQuantum) {
             if (ahead.isEmpty()) {
               return null;
+            }
+            if (PqcSites.isSshdValues(request.tree())) {
+              return PqcGuidance.sshdValuesOrder(ahead, named.written());
             }
             return sshd ? PqcGuidance.sshdKexListOrder(ahead, named.written(), configured)
                 : PqcGuidance.jschKexOrder(ahead, named.written());

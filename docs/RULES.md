@@ -172,7 +172,7 @@ Generated from rule metadata — 133 rules.
 | `CK-PROXY-ANNOTATION-INVISIBLE` | ERROR | @Transactional/@Async/@Cacheable on a private, final, or static method |
 | `CK-PROXY-SELF-INVOKE` | WARNING | Self-invocation of a @Transactional/@Async method bypasses the proxy |
 | `CK-RECORD-BINDING-TRAP` | WARNING | @Entity record, or @ConfigurationProperties field that can never be bound |
-| `CK-SEALED-SUBTYPES-DRIFT` | WARNING | @JsonSubTypes/@XmlSeeAlso or a Gson RuntimeTypeAdapterFactory on a sealed type omits a permitted subtype |
+| `CK-SEALED-SUBTYPES-DRIFT` | WARNING | @JsonSubTypes/@XmlSeeAlso, a Gson RuntimeTypeAdapterFactory or Jackson registerSubtypes on a sealed type omits a permitted subtype |
 | `CK-SLF4J-PLACEHOLDER` | ERROR | SLF4J {} placeholder count does not match the arguments |
 | `CK-TEST-INVISIBLE` | ERROR | @Test method that is private, static, or returns a value |
 | `CK-TX-LAZY-RETURN` | WARNING | @Transactional method returns a lazy Stream or StreamingResponseBody |
@@ -182,9 +182,9 @@ Generated from rule metadata — 133 rules.
 
 | Rule | Severity | What is wrong |
 |------|----------|---------------|
-| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, pairing-based, classical TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle and Nimbus classes, Tink hybrid encryption parameters and primitives, Apache SSHD key exchange, Bouncy Castle OpenPGP encryption keys, JSch kex settings) |
-| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory, key specification, key type or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA, pairing-based), and Bouncy Castle OpenPGP keys that both sign and encrypt |
-| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA, pairing-based; TLS signature schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature parameters and primitives; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys; JSch user key types and signature algorithm lists) |
+| `CK-PQC-KEY-EXCHANGE` | WARNING | Quantum-vulnerable key establishment (RSA encryption, (EC)DH, XDH, DHKEM, HPKE, pairing-based, classical TLS groups and suites, TLS protocol lists without TLS 1.3, JWE key management, Bouncy Castle and Nimbus classes, Tink hybrid encryption parameters and primitives, Apache SSHD key exchange, Bouncy Castle OpenPGP encryption keys, PGPainless key types and key ring templates, JSch kex settings) |
+| `CK-PQC-KEY-MATERIAL` | INFO | Quantum-vulnerable key pair, key factory, key specification, key type or algorithm parameters (RSA, EC, DSA, DH, XDH, EdDSA, pairing-based), and Bouncy Castle OpenPGP and PGPainless RSA keys that both sign and encrypt |
+| `CK-PQC-SIGNATURE` | WARNING | Quantum-vulnerable digital signature (RSA, RSASSA-PSS, DSA, ECDSA, EdDSA, pairing-based; TLS signature schemes; XML signature methods; JWS algorithms; Bouncy Castle and Nimbus signers; Tink signature parameters and primitives; Apache SSHD signatures; Bouncy Castle OpenPGP signers and signing keys; PGPainless signing key types; JSch user key types and signature algorithm lists) |
 
 ## dead-code (4)
 

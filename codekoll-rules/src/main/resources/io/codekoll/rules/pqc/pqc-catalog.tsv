@@ -476,8 +476,9 @@ KEY_PAIR_CLASS	VULNERABLE	RSA	KEY_ESTABLISHMENT	NaccacheSternKeyPairGenerator
 # EllipticCurvesUtil.NIST_P256_PARAMS/P384/P521 by the ALGORITHM_PARAMETERS EC row, and SubtleUtil.toEcdsaAlgo/toRsaSsaPkcs1Algo by the SIGNATURE section
 # (PqcSites.TINK_KEY_HELPERS), and PemKeyType.<constant>.readKey and SignaturePemKeysetReader's
 # addPem(pem, constant) by the KEY_FACTORY and SIGNATURE sections (PqcSites.TINK_PEM_KEY_FACTORIES,
-# TINK_PEM_SIGNATURES), not here. Not covered yet (#150): the proto enums and
-# HpkeEncrypt/HpkeDecrypt.create with a classical key. An EngineFactory<W, T> receiver
+# TINK_PEM_SIGNATURES), not here. The proto EllipticCurveType is read by PqcSites
+# (TINK_PROTO_CURVE_SETTERS) as EcdsaParameters, EciesParameters or DHKEM_X25519_HKDF_SHA256 by the
+# setter it is passed to. Not covered yet (#150): HpkeEncrypt/HpkeDecrypt.create with a classical key. An EngineFactory<W, T> receiver
 # (EngineFactory.KEY_AGREEMENT.getInstance("ECDH"), a local or a parameter), and an EngineWrapper<T> or
 # one of its classes (new EngineWrapper.TKeyAgreement().getInstance("ECDH", provider)), is classified
 # as the JCA factory T names.

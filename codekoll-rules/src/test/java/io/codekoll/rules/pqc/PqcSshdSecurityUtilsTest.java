@@ -74,6 +74,46 @@ class PqcSshdSecurityUtilsTest {
     assertTagged("org.apache.sshd.common.T1", SOURCE);
   }
 
+  /**
+   * {@code resolveSecurityEntityFactory(KeyPairGenerator.class, "RSA", registrar)} is what each
+   * wrapper calls before {@code getInstance(algorithm)} (2.20.1, javap -c): the engine class literal
+   * names the factory and the string the algorithm, so it is the same request.
+   */
+  @Test
+  void reportsTheEntityFactoryLookupAsTheFactoryItNames() {
+    assertTagged("org.apache.sshd.common.T2", """
+        package org.apache.sshd.common;
+        import java.security.AlgorithmParameters;
+        import java.security.KeyFactory;
+        import java.security.KeyPairGenerator;
+        import java.security.MessageDigest;
+        import java.security.Signature;
+        import java.util.function.Predicate;
+        import javax.crypto.Cipher;
+        import javax.crypto.KeyAgreement;
+        class T2 {
+          static final class SecurityUtils {
+            static <T> Object resolveSecurityEntityFactory(Class<T> type, String algorithm,
+                Predicate<Object> registrar) {
+              return null;
+            }
+          }
+          void m(Predicate<Object> any, Class<KeyPairGenerator> chosen, String fromConfig) {
+            SecurityUtils.resolveSecurityEntityFactory(KeyPairGenerator.class, "RSA", any); // key
+            SecurityUtils.resolveSecurityEntityFactory(Signature.class, "SHA256withRSA", any); // sig
+            SecurityUtils.resolveSecurityEntityFactory(KeyAgreement.class, "X25519", any); // kex
+            SecurityUtils.resolveSecurityEntityFactory(Cipher.class, "RSA/ECB/PKCS1Padding", any); // kex
+            SecurityUtils.resolveSecurityEntityFactory(KeyFactory.class, "EC", any); // key
+            SecurityUtils.resolveSecurityEntityFactory(AlgorithmParameters.class, "EC", any); // key
+            SecurityUtils.resolveSecurityEntityFactory(KeyPairGenerator.class, "ML-DSA-65", any);
+            SecurityUtils.resolveSecurityEntityFactory(MessageDigest.class, "SHA-256", any);
+            SecurityUtils.resolveSecurityEntityFactory(chosen, "RSA", any);
+            SecurityUtils.resolveSecurityEntityFactory(KeyPairGenerator.class, fromConfig, any);
+          }
+        }
+        """);
+  }
+
   /** The same calls outside SSHD's package are somebody else's. */
   @Test
   void ignoresTheSameCallsOutsideSshd() {

@@ -49,7 +49,14 @@ That fallback is fragile in one specific way, and the dogfooding gate depends on
 every run discovers a workspace, and `--resolve discover` assembles a `--classpath` from build
 output found on disk. Passing *any* classpath replaces the default, so jspecify stops resolving
 and 55 of codekoll's own files stop attributing. The `selfcheck` execution therefore passes
-`--resolve none`; the general fix is `--resolve build` (CLI-PLAN Milestone 13).
+`--resolve none`. `--resolve build` (#125) would also fix it, at the price of a nested Maven
+run on every verify, so the gate keeps `--resolve none`.
+
+`--resolve build` is the one place codekoll starts a process. `SystemProcessRunner` in
+`codekoll-cli` is the only `ProcessBuilder` caller (the workspace module is forbidden one by
+ArchUnit); `BuildClasspath` plans the Maven or Gradle command and reads what it wrote, and
+`Main.buildExecutionAllowed` is the CLI-SPEC §4.3 trust gate in front of both. Tests swap the
+runner for a recording fake through `Main`'s package-private constructor.
 
 ## How the CLI wires the three worlds together
 

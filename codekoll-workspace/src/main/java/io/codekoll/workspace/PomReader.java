@@ -33,6 +33,7 @@ final class PomReader {
   private final List<String> modules = new ArrayList<>();
   private @Nullable String compilerRelease;
   private @Nullable String compilerSource;
+  private @Nullable String artifactId;
 
   private PomReader() {
   }
@@ -54,6 +55,7 @@ final class PomReader {
       reader.readProperties(project);
       reader.readModules(project);
       reader.readCompilerPlugin(project);
+      reader.artifactId = textOf(firstChild(project, "artifactId"));
       return reader;
     } catch (IOException | SAXException | ParserConfigurationException e) {
       diagnostics.add("could not parse " + pom + " (" + e.getMessage()
@@ -120,6 +122,11 @@ final class PomReader {
         }
       }
     }
+  }
+
+  /** The module's own {@code <artifactId>} (not its parent's), or {@code null} if absent. */
+  @Nullable String artifactId() {
+    return artifactId;
   }
 
   /** The declared child module directory names, in declaration order. */

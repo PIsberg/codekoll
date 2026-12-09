@@ -208,6 +208,20 @@ final class PqcSites {
   private static final List<String> SSHD_SECURITY_METHODS = List.copyOf(SSHD_SECURITY_FACTORIES.keySet());
 
   /**
+   * {@code resolveSecurityEntityFactory(KeyPairGenerator.class, "RSA", registrar)}, which each wrapper
+   * above calls before {@code getInstance(algorithm)} (2.20.1, javap -c): the engine class literal
+   * picks the request type, as the wrapper's name does.
+   */
+  private static final String SSHD_ENTITY_FACTORY = "resolveSecurityEntityFactory";
+  private static final Map<String, RequestType> SSHD_ENTITY_TYPES = Map.of(
+      "java.security.KeyPairGenerator", RequestType.KEY_PAIR_GENERATOR,
+      "java.security.Signature", RequestType.SIGNATURE,
+      "javax.crypto.KeyAgreement", RequestType.KEY_AGREEMENT,
+      "javax.crypto.Cipher", RequestType.CIPHER,
+      "java.security.KeyFactory", RequestType.KEY_FACTORY,
+      "java.security.AlgorithmParameters", RequestType.ALGORITHM_PARAMETERS);
+
+  /**
    * Google Tink's subtle key generation and raw agreement helpers (1.24.0, read with javap), by owner
    * and method, with the JCA request each stands for: they choose a classical algorithm without any
    * Tink parameters class, and the JCA request's classification and advice fit them.
@@ -298,6 +312,22 @@ final class PqcSites {
    * same name.
    */
   private static final String TINK_PACKAGE = "com.google.crypto.tink.";
+  /** Tink's protobuf messages, where the legacy key formats live. */
+  private static final String TINK_PROTO_PACKAGE = "com.google.crypto.tink.proto.";
+  /**
+   * The only Tink 1.24.0 proto setters taking an EllipticCurveType (javap over every proto builder),
+   * by message and setter: the message gives the role.
+   */
+  private static final Map<String, RequestType> TINK_PROTO_CURVE_SETTERS = Map.of(
+      "EcdsaParams.setCurve", RequestType.TINK_SIGNATURE,
+      "EciesHkdfKemParams.setCurveType", RequestType.TINK_HYBRID);
+  /** The catalog name a curve stands for in an ECDSA key; CURVE25519 is no ECDSA curve. */
+  private static final Map<String, String> TINK_PROTO_ECDSA_CURVES = Map.of(
+      "NIST_P256", "EcdsaParameters", "NIST_P384", "EcdsaParameters", "NIST_P521", "EcdsaParameters");
+  /** The catalog name a curve stands for in an ECIES KEM. */
+  private static final Map<String, String> TINK_PROTO_ECIES_CURVES = Map.of(
+      "NIST_P256", "EciesParameters", "NIST_P384", "EciesParameters", "NIST_P521", "EciesParameters",
+      "CURVE25519", "DHKEM_X25519_HKDF_SHA256");
   private static final List<String> TINK_FACTORIES = List.of("builder", "create");
   /** Classes whose builder() or create() picks the algorithm the class is named for. */
   private static final List<String> TINK_PARAMETER_CLASSES = List.of("EcdsaParameters",
@@ -351,6 +381,10 @@ final class PqcSites {
   private static final String SSHD_CONFIG_READER = "SshConfigFileReader";
   private static final String SSHD_CONFIGURE_KEX = "configureKeyExchanges";
   private static final String SSHD_SIGNATURE_OWNER = "BuiltinSignatures";
+  /** PropertyResolverUtils.updateProperty(target, "KexAlgorithms", list), read by configureKeyExchanges. */
+  private static final String SSHD_PROPERTY_UTILS = "PropertyResolverUtils";
+  private static final String SSHD_UPDATE_PROPERTY = "updateProperty";
+  private static final String SSHD_KEX_PROPERTY = "KexAlgorithms";
   private static final String SSHD_PARSE_SIGNATURES = "parseSignatureList";
   private static final String SSHD_CONFIGURE_SIGNATURES = "configureSignatures";
   private static final String SSHD_SIGNATURE_MANAGER = "SignatureFactoriesManager";
@@ -379,6 +413,11 @@ final class PqcSites {
   private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
       "toString", "ordinal", "compareTo");
   /** Calls that test or drop the algorithm passed to them: hardening, not a choice. */
+  /** BuiltinDHFactories' set of every constant, in declaration order. */
+  private static final String SSHD_VALUES = "VALUES";
+  /** Calls that only test or subtract VALUES, choosing nothing. */
+  private static final List<String> SSHD_VALUES_READS =
+      List.of("contains", "containsAll", "removeAll", "retainAll", "equals");
   private static final List<String> SSHD_REMOVALS = List.of("remove", "contains", "equals", "indexOf");
   /** Calls whose result keeps the written order; EnumSet.of and Set.of do not. */
   private static final List<String> ORDERED_LIST_OWNERS = List.of("Arrays", "List", "Stream", "ImmutableList");
@@ -410,6 +449,27 @@ final class PqcSites {
       "Util.primaryKey", "Ed25519", "Util.signingKey", "Ed25519", "Util.encryptionKey", "X25519",
       "PGPKeyPairGenerator.generatePrimaryKey", "Ed25519", "PGPKeyPairGenerator.generateSigningSubkey", "Ed25519",
       "PGPKeyPairGenerator.generateEncryptionSubkey", "X25519");
+  /** Where PGPainless declares KeyType and KeyRingTemplates (1.7.8 and 2.0.5, javap). */
+  private static final String PGPAINLESS_PACKAGE = "org.pgpainless.key.generation.";
+  /** Prefix of a PGPainless site's written name, which PqcGuidance reads to add PGPainless's options. */
+  static final String PGPAINLESS = "PGPainless ";
+  /**
+   * The OpenPGP catalog name each PGPainless key factory generates, by declaring class and method
+   * (javap, pgpainless-core 2.0.5 and 1.7.8; javap -c for the templates). Every key PGPainless can
+   * generate is classical. The ring templates generate a signing primary key and an encryption subkey,
+   * read like Bouncy Castle's whole-key templates: rsaKeyRing and simpleRsaKeyRing as compositeRSAKey,
+   * simpleEcKeyRing and modernKeyRing (Ed25519 with X25519) as ed25519x25519Key.
+   */
+  private static final Map<String, String> PGPAINLESS_KEYS = Map.ofEntries(
+      Map.entry("KeyType.RSA", "RSA_GENERAL"), Map.entry("KeyType.ECDH", "ECDH"),
+      Map.entry("KeyType.ECDSA", "ECDSA"), Map.entry("KeyType.EDDSA_LEGACY", "EDDSA_LEGACY"),
+      Map.entry("KeyType.XDH_LEGACY", "X25519"), Map.entry("KeyType.X25519", "X25519"),
+      Map.entry("KeyType.X448", "X448"), Map.entry("KeyType.Ed25519", "Ed25519"),
+      Map.entry("KeyType.Ed448", "Ed448"),
+      Map.entry("KeyRingTemplates.rsaKeyRing", "compositeRSAKey"),
+      Map.entry("KeyRingTemplates.simpleRsaKeyRing", "compositeRSAKey"),
+      Map.entry("KeyRingTemplates.simpleEcKeyRing", "ed25519x25519Key"),
+      Map.entry("KeyRingTemplates.modernKeyRing", "ed25519x25519Key"));
   /** Jca/BcPGPKeyConverter: the only bcpg 1.87 classes declaring getPGPPublicKey(int, ...) (javap). */
   private static final String PGP_KEY_CONVERTER = "PGPKeyConverter";
   private static final String BC_PACKAGE = "org.bouncycastle.";
@@ -588,6 +648,105 @@ final class PqcSites {
           : matchKeyType(path, binding, type, ctx);
     }
     return Optional.empty();
+  }
+
+  /**
+   * A key type written in a declaration (#151): the type of a field, parameter, local or record
+   * component, a return type, a type argument or bound, an {@code extends}/{@code implements}
+   * clause. Not a cast, a type test or a pattern, which {@link #match} reports as sites of their
+   * own; not an import, an annotation or a class literal, which declare nothing.
+   */
+  static Optional<Request> matchKeyTypeDeclaration(TreePath path, RuleContext ctx) {
+    Tree leaf = path.getLeaf();
+    TreePath parent = path.getParentPath();
+    if (!(leaf instanceof IdentifierTree || leaf instanceof MemberSelectTree) || parent == null
+        // RSAPublicKey.class, or a static member of the type: an expression, not a declaration.
+        || parent.getLeaf() instanceof MemberSelectTree) {
+      return Optional.empty();
+    }
+    @Nullable Name name = simpleNameOf(leaf);
+    if (name == null || !isOneOf(name, KEY_TYPE_SIMPLE_NAMES)) {
+      return Optional.empty();
+    }
+    for (TreePath up = parent; up != null; up = up.getParentPath()) {
+      Tree tree = up.getLeaf();
+      if (tree instanceof ImportTree || tree instanceof TypeCastTree || tree instanceof InstanceOfTree
+          || tree instanceof com.sun.source.tree.AnnotationTree) {
+        return Optional.empty();
+      }
+      if (tree instanceof VariableTree) {
+        // A pattern's variable is the pattern itself, reported by match.
+        TreePath holder = up.getParentPath();
+        if (holder != null && holder.getLeaf() instanceof BindingPatternTree) {
+          return Optional.empty();
+        }
+        break;
+      }
+      if (tree instanceof com.sun.source.tree.StatementTree || tree instanceof ClassTree
+          || tree instanceof MethodTree) {
+        break;
+      }
+    }
+    return matchKeyType(parent, leaf, leaf, ctx);
+  }
+
+  /**
+   * Whether an earlier key type declaration of a family {@code request} shares sits in the same
+   * top-level class: one finding per family per class, at the first declaration.
+   */
+  static boolean earlierKeyTypeDeclaration(TreePath path, Request request, RuleContext ctx) {
+    long start = ctx.trees().getSourcePositions().getStartPosition(path.getCompilationUnit(),
+        path.getLeaf());
+    return anyInTopLevelClass(path, site -> (site.getLeaf() instanceof IdentifierTree
+            || site.getLeaf() instanceof MemberSelectTree)
+        && ctx.trees().getSourcePositions().getStartPosition(site.getCompilationUnit(), site.getLeaf())
+            < start
+        && matchKeyTypeDeclaration(site, ctx)
+            .filter(other -> !java.util.Collections.disjoint(other.keyFamilies(), request.keyFamilies()))
+            .isPresent());
+  }
+
+  /**
+   * Whether the top-level class around {@code path} holds a vulnerable request satisfying
+   * {@code test}: a factory, constant, cast or pattern of any of the three pqc rules.
+   */
+  static boolean topLevelClassContains(TreePath path, RuleContext ctx, Predicate<Request> test) {
+    return anyInTopLevelClass(path, site -> match(site, ctx)
+        .filter(request -> !request.vulnerable().isEmpty())
+        .filter(test)
+        .isPresent());
+  }
+
+  private static boolean anyInTopLevelClass(TreePath path, Predicate<TreePath> test) {
+    TreePath top = null;
+    for (TreePath up = path; up != null; up = up.getParentPath()) {
+      if (up.getLeaf() instanceof ClassTree) {
+        top = up;
+      }
+    }
+    if (top == null) {
+      return false;
+    }
+    AtomicBoolean found = new AtomicBoolean();
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void scan(Tree tree, Void unused) {
+        if (found.get() || tree == null) {
+          return null;
+        }
+        if (tree instanceof MethodInvocationTree || tree instanceof NewClassTree
+            || tree instanceof MemberSelectTree || tree instanceof IdentifierTree
+            || tree instanceof MemberReferenceTree || tree instanceof TypeCastTree
+            || tree instanceof InstanceOfTree || tree instanceof BindingPatternTree) {
+          if (test.test(new TreePath(getCurrentPath(), tree))) {
+            found.set(true);
+            return null;
+          }
+        }
+        return super.scan(tree, unused);
+      }
+    }.scan(top, null);
+    return found.get();
   }
 
   /** Whether the method enclosing {@code path} contains a factory call satisfying {@code test}. */
@@ -846,6 +1005,12 @@ final class PqcSites {
       Optional<Request> library = matchTinkCall(path, call, factory, ctx);
       if (library.isEmpty()) {
         library = matchOpenPgpCall(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchPgpainlessCall(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchTinkProtoCurve(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
         library = matchKexSetting(path, call, factory, ctx);
@@ -1385,6 +1550,9 @@ final class PqcSites {
   /** The SSHD constant {@code name} of {@code owner}, written at {@code site}. */
   private static Optional<Request> sshdConstant(TreePath path, Tree site, Name owner, Name name,
       RuleContext ctx) {
+    if (owner.contentEquals(SSHD_KEX_OWNER) && name.contentEquals(SSHD_VALUES)) {
+      return sshdValues(path, site, ctx);
+    }
     if (!isOneOf(owner, SSHD_CONSTANT_OWNERS) || readsConstant(path)) {
       return Optional.empty();
     }
@@ -1396,6 +1564,46 @@ final class PqcSites {
             && enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
         ? Optional.of(new Request(site, type, List.of(new Named(constant, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code BuiltinDHFactories.VALUES} handed on as a list: an argument of a call or a creation
+   * ({@code setUpTransformedFactories(false, VALUES, DH2KEX)}, {@code new ArrayList<>(VALUES)}). It is
+   * an EnumSet in declaration order (2.20.1, javap -c), classical dhg1 first, so it is judged as the
+   * ordered list of the enum's constants as compiled against. Iterated, streamed or queried
+   * ({@code contains}, {@code containsAll}, ...) it chooses nothing.
+   */
+  private static Optional<Request> sshdValues(TreePath path, Tree site, RuleContext ctx) {
+    if (!isHandedOn(path) || !(ctx.trees().getElement(path) instanceof VariableElement field)
+        || !(field.getEnclosingElement() instanceof TypeElement enumType)
+        || enumType.getKind() != ElementKind.ENUM
+        || !enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      return Optional.empty();
+    }
+    List<String> constants = enumType.getEnclosedElements().stream()
+        .filter(element -> element.getKind() == ElementKind.ENUM_CONSTANT)
+        .map(element -> element.getSimpleName().toString())
+        .toList();
+    return kexList(site, constants, RequestType.SSH_KEX);
+  }
+
+  /** Whether the expression at {@code path}, past parentheses, is an argument that hands it on. */
+  private static boolean isHandedOn(TreePath path) {
+    TreePath at = path;
+    TreePath parentPath = at.getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
+      at = parentPath;
+      parentPath = at.getParentPath();
+    }
+    if (parentPath == null) {
+      return false;
+    }
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof NewClassTree creation) {
+      return creation.getArguments().contains(at.getLeaf());
+    }
+    return parent instanceof MethodInvocationTree call && call.getArguments().contains(at.getLeaf())
+        && !isOneOfNullable(methodName(call), SSHD_VALUES_READS);
   }
 
   /**
@@ -1559,7 +1767,15 @@ final class PqcSites {
     } else if (parent.getLeaf() instanceof NewArrayTree array && array.getInitializers() != null) {
       elements = array.getInitializers();
     } else {
-      return List.of();
+      Optional<List<TreePath>> added = addedInOrder(path, ctx);
+      if (added.isEmpty()) {
+        return List.of();
+      }
+      List<Request> listed = new ArrayList<>();
+      for (TreePath element : added.get()) {
+        match(element, ctx).filter(request -> request.type() == type).ifPresent(listed::add);
+      }
+      return listed.size() == added.get().size() ? listed : List.of();
     }
     if (!elements.contains(path.getLeaf())) {
       return List.of();
@@ -1571,6 +1787,88 @@ final class PqcSites {
           .ifPresent(listed::add);
     }
     return listed;
+  }
+
+  /**
+   * The entries of a local list built with {@code kex.add(C)} or {@code kex.add(DH2KEX.apply(C))},
+   * in source order, when {@code path} is one of them (#150); empty unless every entry is in view:
+   * the list is a local started empty ({@code new ArrayList<>()}, or with a capacity), and every
+   * other use passes it to a setter. An {@code addAll}, an insert at an index, a use as anything
+   * else, or a declaration outside the method could put another entry first.
+   */
+  private static Optional<List<TreePath>> addedInOrder(TreePath path, RuleContext ctx) {
+    @Nullable TreePath addCall = path.getParentPath();
+    if (addCall != null && addCall.getLeaf() instanceof MethodInvocationTree wrapper
+        && !isSingleAdd(wrapper) && wrapper.getArguments().size() == 1
+        && wrapper.getArguments().get(0).equals(path.getLeaf())) {
+      addCall = addCall.getParentPath();
+    }
+    if (addCall == null || !(addCall.getLeaf() instanceof MethodInvocationTree add) || !isSingleAdd(add)
+        || !(add.getMethodSelect() instanceof MemberSelectTree select)
+        || !(select.getExpression() instanceof IdentifierTree)
+        || !(ctx.trees().getElement(new TreePath(new TreePath(addCall, select), select.getExpression()))
+            instanceof VariableElement list)
+        || list.getKind() != ElementKind.LOCAL_VARIABLE) {
+      return Optional.empty();
+    }
+    TreePath method = addCall;
+    while (method != null && !(method.getLeaf() instanceof MethodTree)) {
+      method = method.getParentPath();
+    }
+    if (method == null) {
+      return Optional.empty();
+    }
+    List<TreePath> entries = new ArrayList<>();
+    boolean[] inView = {true, false};
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree node, Void unused) {
+        if (list.equals(ctx.trees().getElement(getCurrentPath()))) {
+          inView[1] = node.getInitializer() instanceof NewClassTree created
+              && (created.getArguments().isEmpty() || created.getArguments().size() == 1
+                  && created.getArguments().get(0) instanceof LiteralTree);
+        }
+        return super.visitVariable(node, unused);
+      }
+
+      @Override
+      public Void visitIdentifier(IdentifierTree node, Void unused) {
+        TreePath use = getCurrentPath();
+        if (inView[0] && list.equals(ctx.trees().getElement(use))) {
+          inView[0] = listUse(use, entries);
+        }
+        return super.visitIdentifier(node, unused);
+      }
+    }.scan(method, null);
+    return inView[0] && inView[1] ? Optional.of(entries) : Optional.empty();
+  }
+
+  /**
+   * One use of an {@code add()}-built list: {@code list.add(entry)}, whose entry (or the single
+   * argument of the call wrapping it) is collected; or an argument of a {@code set...} call.
+   */
+  private static boolean listUse(TreePath use, List<TreePath> entries) {
+    TreePath parent = use.getParentPath();
+    if (parent.getLeaf() instanceof MemberSelectTree member
+        && parent.getParentPath().getLeaf() instanceof MethodInvocationTree call
+        && call.getMethodSelect().equals(member) && isSingleAdd(call)) {
+      TreePath entry = new TreePath(parent.getParentPath(), call.getArguments().get(0));
+      if (entry.getLeaf() instanceof MethodInvocationTree wrapper && wrapper.getArguments().size() == 1) {
+        entry = new TreePath(entry, wrapper.getArguments().get(0));
+      }
+      entries.add(entry);
+      return true;
+    }
+    if (!(parent.getLeaf() instanceof MethodInvocationTree call) || !call.getArguments().contains(use.getLeaf())) {
+      return false;
+    }
+    @Nullable Name name = methodName(call);
+    return name != null && name.toString().startsWith("set");
+  }
+
+  private static boolean isSingleAdd(MethodInvocationTree call) {
+    return call.getArguments().size() == 1 && call.getMethodSelect() instanceof MemberSelectTree select
+        && select.getIdentifier().contentEquals("add");
   }
 
   /** The tree of the first entry with a vulnerable name; the list is non-empty and has one. */
@@ -1712,6 +2010,11 @@ final class PqcSites {
    * a literal. Null for anything read at run time.
    */
   private static @Nullable Integer intConstant(TreePath expression, RuleContext ctx) {
+    return intConstant(expression, ctx, 0);
+  }
+
+  /** Follows effectively final locals and unchanged fields (#150) up to {@code MAX_LOCAL_DEPTH} deep. */
+  private static @Nullable Integer intConstant(TreePath expression, RuleContext ctx, int depth) {
     if (expression.getLeaf() instanceof LiteralTree literal) {
       return literal.getValue() instanceof Integer value ? value : null;
     }
@@ -1721,13 +2024,17 @@ final class PqcSites {
     if (variable.getConstantValue() instanceof Integer value) {
       return value;
     }
-    @Nullable TreePath initializer = variable.getKind() == ElementKind.LOCAL_VARIABLE
-        ? effectivelyFinalInitializer(expression, variable, ctx)
-        : null;
-    return initializer != null && initializer.getLeaf() instanceof LiteralTree literal
-            && literal.getValue() instanceof Integer value
-        ? value
-        : null;
+    if (depth >= MAX_LOCAL_DEPTH) {
+      return null;
+    }
+    @Nullable TreePath initializer = switch (variable.getKind()) {
+      case LOCAL_VARIABLE -> expression.getLeaf() instanceof IdentifierTree
+          ? effectivelyFinalInitializer(expression, variable, ctx)
+          : null;
+      case FIELD -> unchangedFieldInitializer(variable, ctx);
+      default -> null;
+    };
+    return initializer == null ? null : intConstant(initializer, ctx, depth + 1);
   }
 
   /**
@@ -1737,23 +2044,89 @@ final class PqcSites {
    * PublicKeyAlgorithmTags.ECDH}). Null for anything else, a literal or a method call included.
    */
   private static @Nullable TreePath pgpIdPath(TreePath argument, RuleContext ctx) {
+    return pgpIdPath(argument, ctx, 0);
+  }
+
+  /**
+   * Follows an effectively final local to its initializer, also through further locals, and a
+   * field that is not itself an algorithm id to its initializer when nothing can change it: final,
+   * or private and assigned nowhere in the compilation unit (#150).
+   */
+  private static @Nullable TreePath pgpIdPath(TreePath argument, RuleContext ctx, int depth) {
     Tree leaf = argument.getLeaf();
-    if (leaf instanceof MemberSelectTree) {
-      return argument;
-    }
-    if (!(leaf instanceof IdentifierTree)) {
+    if (!(leaf instanceof MemberSelectTree) && !(leaf instanceof IdentifierTree)) {
       return null;
     }
     @Nullable Element element = ctx.trees().getElement(argument);
     if (element instanceof VariableElement local && local.getKind() == ElementKind.LOCAL_VARIABLE) {
-      @Nullable TreePath initializer = effectivelyFinalInitializer(argument, local, ctx);
-      return initializer != null && isConstantSite(initializer.getLeaf())
-              && !(ctx.trees().getElement(initializer) instanceof VariableElement inner
-                  && inner.getKind() == ElementKind.LOCAL_VARIABLE)
-          ? initializer
+      @Nullable TreePath initializer = depth < MAX_LOCAL_DEPTH && leaf instanceof IdentifierTree
+          ? effectivelyFinalInitializer(argument, local, ctx)
           : null;
+      return initializer == null ? null : pgpIdPath(initializer, ctx, depth + 1);
     }
-    return element != null && element.getKind() == ElementKind.FIELD ? argument : null;
+    if (element instanceof VariableElement field && field.getKind() == ElementKind.FIELD
+        && depth < MAX_LOCAL_DEPTH && !isPgpAlgorithmId(argument, ctx)) {
+      @Nullable TreePath initializer = unchangedFieldInitializer(field, ctx);
+      if (initializer != null) {
+        return pgpIdPath(initializer, ctx, depth + 1);
+      }
+    }
+    return leaf instanceof MemberSelectTree || element != null && element.getKind() == ElementKind.FIELD
+        ? argument
+        : null;
+  }
+
+  /**
+   * The initializer of a field declared in this compilation unit that nothing can change: final, or
+   * private and never assigned, incremented or compound-assigned in the unit (only the unit can
+   * reach a private field). Null otherwise.
+   */
+  private static @Nullable TreePath unchangedFieldInitializer(VariableElement field, RuleContext ctx) {
+    boolean isFinal = field.getModifiers().contains(Modifier.FINAL);
+    if (!isFinal && !field.getModifiers().contains(Modifier.PRIVATE)) {
+      return null;
+    }
+    @Nullable TreePath declaration = ctx.trees().getPath(field);
+    if (declaration == null || !declaration.getCompilationUnit().equals(ctx.unit())
+        || !(declaration.getLeaf() instanceof VariableTree variable) || variable.getInitializer() == null) {
+      return null;
+    }
+    if (!isFinal) {
+      AtomicBoolean assigned = new AtomicBoolean();
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitAssignment(AssignmentTree node, Void unused) {
+          target(node.getVariable());
+          return super.visitAssignment(node, unused);
+        }
+
+        @Override
+        public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
+          target(node.getVariable());
+          return super.visitCompoundAssignment(node, unused);
+        }
+
+        @Override
+        public Void visitUnary(UnaryTree node, Void unused) {
+          Tree.Kind kind = node.getKind();
+          if (kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.PREFIX_INCREMENT
+              || kind == Tree.Kind.POSTFIX_DECREMENT || kind == Tree.Kind.PREFIX_DECREMENT) {
+            target(node.getExpression());
+          }
+          return super.visitUnary(node, unused);
+        }
+
+        private void target(ExpressionTree target) {
+          if (field.equals(ctx.trees().getElement(new TreePath(getCurrentPath(), target)))) {
+            assigned.set(true);
+          }
+        }
+      }.scan(new TreePath(declaration.getCompilationUnit()), null);
+      if (assigned.get()) {
+        return null;
+      }
+    }
+    return new TreePath(declaration, variable.getInitializer());
   }
 
   /** The field name a qualified or bare field access is written with. */
@@ -1791,6 +2164,62 @@ final class PqcSites {
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
         ? Optional.of(new Request(call, RequestType.OPENPGP, List.of(new Named(name, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code EcdsaParams.newBuilder().setCurve(EllipticCurveType.NIST_P256)} or
+   * {@code EciesHkdfKemParams.newBuilder().setCurveType(EllipticCurveType.CURVE25519)}: a Tink proto
+   * curve, whose role the message it is set on gives. The argument must resolve to the constant of
+   * Tink's own EllipticCurveType; a variable or the int {@code setCurveValue} is not guessed at.
+   */
+  private static Optional<Request> matchTinkProtoCurve(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (call.getArguments().size() != 1
+        || !(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement method)
+        || !(method.getEnclosingElement() instanceof TypeElement builder)
+        || !builder.getSimpleName().contentEquals("Builder")
+        || !(builder.getEnclosingElement() instanceof TypeElement message)
+        || !message.getQualifiedName().toString().startsWith(TINK_PROTO_PACKAGE)) {
+      return Optional.empty();
+    }
+    @Nullable RequestType type = TINK_PROTO_CURVE_SETTERS.get(message.getSimpleName() + "." + method.getSimpleName());
+    ExpressionTree argument = call.getArguments().get(0);
+    if (type == null
+        || !(ctx.trees().getElement(new TreePath(path, argument)) instanceof VariableElement curve)
+        || curve.getKind() != ElementKind.ENUM_CONSTANT
+        || !(curve.getEnclosingElement() instanceof TypeElement curveType)
+        || !curveType.getSimpleName().contentEquals("EllipticCurveType")
+        || !curveType.getQualifiedName().toString().startsWith(TINK_PROTO_PACKAGE)) {
+      return Optional.empty();
+    }
+    String constant = curve.getSimpleName().toString();
+    @Nullable String name = (type == RequestType.TINK_SIGNATURE ? TINK_PROTO_ECDSA_CURVES : TINK_PROTO_ECIES_CURVES)
+        .get(constant);
+    return name == null ? Optional.empty() : PqcCatalog.classify(type, name)
+        .map(found -> new Request(call, type, List.of(new Named("EllipticCurveType." + constant, found))));
+  }
+
+  /**
+   * {@code KeyType.ECDSA(curve)}, {@code templates.modernKeyRing("alice")}: a PGPainless key factory,
+   * owned by PGPainless's KeyType (or the Kotlin Companion that mirrors it) or KeyRingTemplates. The
+   * site keeps PGPainless's spelling; the catalog sees the OpenPGP name it generates.
+   */
+  private static Optional<Request> matchPgpainlessCall(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement method)
+        || !(method.getEnclosingElement() instanceof TypeElement owner)
+        || !owner.getQualifiedName().toString().startsWith(PGPAINLESS_PACKAGE)) {
+      return Optional.empty();
+    }
+    TypeElement declaring = owner.getSimpleName().contentEquals("Companion")
+        && owner.getEnclosingElement() instanceof TypeElement outer ? outer : owner;
+    String site = declaring.getSimpleName() + "." + method.getSimpleName();
+    @Nullable String generated = PGPAINLESS_KEYS.get(site);
+    if (generated == null) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.OPENPGP, generated)
+        .map(found -> new Request(call, RequestType.OPENPGP, List.of(new Named(PGPAINLESS + site, found))));
   }
 
   /**
@@ -1916,6 +2345,16 @@ final class PqcSites {
           entries.add(value);
         }
       }
+    } else if (method.contentEquals(SSHD_UPDATE_PROPERTY) && arguments.size() == 3
+        && SSHD_KEX_PROPERTY.equals(constantString(new TreePath(path, arguments.get(1)), ctx))) {
+      // updateProperty(resolver or map, "KexAlgorithms", "..."): getKexFactories(resolver) reads the
+      // property and parses it with parseDHFactoriesList(String), for configureKeyExchanges.
+      owner = SSHD_PROPERTY_UTILS;
+      @Nullable String value = constantString(new TreePath(path, arguments.get(2)), ctx);
+      if (value == null) {
+        return Optional.empty();
+      }
+      entries.addAll(Arrays.asList(value.split(",", -1)));
     } else if (method.contentEquals(SSHD_CONFIGURE_KEX) && arguments.size() == 5) {
       // configureKeyExchanges(manager, "...", lenient, transformer, ignoreUnsupported) parses its
       // second argument with parseDHFactoriesList(String); the PropertyResolver overload has no constant.
@@ -2141,10 +2580,26 @@ final class PqcSites {
     ExpressionTree select = call.getMethodSelect();
     @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
         : select instanceof IdentifierTree identifier ? identifier.getName() : null;
-    if (method == null || call.getArguments().size() != 1 || !isOneOf(method, SSHD_SECURITY_METHODS)) {
+    if (method == null) {
       return Optional.empty();
     }
-    RequestType type = SSHD_SECURITY_FACTORIES.getOrDefault(method.toString(), RequestType.SIGNATURE);
+    @Nullable RequestType type;
+    if (method.contentEquals(SSHD_ENTITY_FACTORY) && call.getArguments().size() == 3) {
+      ExpressionTree engine = call.getArguments().get(0);
+      type = engine instanceof MemberSelectTree literal && literal.getIdentifier().contentEquals("class")
+          && ctx.trees().getElement(new TreePath(new TreePath(path, engine), literal.getExpression()))
+              instanceof TypeElement engineType
+          ? SSHD_ENTITY_TYPES.get(engineType.getQualifiedName().toString())
+          : null;
+    } else if (call.getArguments().size() == 1 && isOneOf(method, SSHD_SECURITY_METHODS)) {
+      type = SSHD_SECURITY_FACTORIES.get(method.toString());
+    } else {
+      type = null;
+    }
+    if (type == null) {
+      return Optional.empty();
+    }
+    int algorithm = method.contentEquals(SSHD_ENTITY_FACTORY) ? 1 : 0;
     @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
     if (!(element instanceof ExecutableElement executable && executable.getModifiers().contains(Modifier.STATIC)
         && executable.getEnclosingElement() instanceof TypeElement owner
@@ -2152,7 +2607,7 @@ final class PqcSites {
         && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE))) {
       return Optional.empty();
     }
-    return request(call, type, single(new TreePath(path, call.getArguments().get(0)), ctx));
+    return request(call, type, single(new TreePath(path, call.getArguments().get(algorithm)), ctx));
   }
 
   /**
@@ -2249,9 +2704,14 @@ final class PqcSites {
    * Whether {@code tree} is {@code SshConfigFileReader.configureKeyExchanges(manager, "...", ...)}, which
    * replaces the manager's key exchange list with the one it parses.
    */
+  /**
+   * Whether {@code tree} configures the manager's list itself: configureKeyExchanges, or the
+   * KexAlgorithms property it reads (only an SSHD list site reaches here).
+   */
   static boolean isSshdConfigureKex(Tree tree) {
-    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX);
+    return tree instanceof MethodInvocationTree call
+        && (selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX)
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_UPDATE_PROPERTY));
   }
 
   /**
@@ -2337,10 +2797,20 @@ final class PqcSites {
    * SSH_KEX_LIST request at a parseDHFactoriesList or configureKeyExchanges call, and JSch's come
    * from setConfig, put and setProperty.
    */
+  /** Whether {@code tree} is a {@code BuiltinDHFactories.VALUES} site, the only bare SSHD list site. */
+  static boolean isSshdValues(Tree tree) {
+    return (tree instanceof MemberSelectTree || tree instanceof IdentifierTree)
+        && selectedName((ExpressionTree) tree).contentEquals(SSHD_VALUES);
+  }
+
   static boolean isSshdKexList(Tree tree) {
+    if (isSshdValues(tree)) {
+      return true;
+    }
     return tree instanceof MethodInvocationTree call
         && (selectedName(call.getMethodSelect()).contentEquals(SSHD_PARSE_LIST)
-            || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX));
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX)
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_UPDATE_PROPERTY));
   }
 
   /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */

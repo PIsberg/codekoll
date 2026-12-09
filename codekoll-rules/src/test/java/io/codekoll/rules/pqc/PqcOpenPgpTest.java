@@ -153,6 +153,65 @@ class PqcOpenPgpTest {
         """);
   }
 
+  /**
+   * An algorithm id reached through a private field assigned only where it is declared, or through
+   * a chain of effectively final locals (#150): the value is as fixed as the constant it was given.
+   * A field assigned anywhere else, or one another class could assign, is not followed.
+   */
+  @Test
+  void followsAnIdThroughAnUnchangedPrivateFieldOrSeveralLocals() {
+    RuleTestHarness.assertFixture(new PqcKeyExchangeRule(), "org.bouncycastle.openpgp.operator.T4", """
+        package org.bouncycastle.openpgp.operator;
+        class T4 {
+          interface PublicKeyAlgorithmTags { int ECDH = 18; int X25519 = 25; int MLKEM768_X25519 = 35; }
+          static class BcPGPKeyPair { BcPGPKeyPair(int algorithm, Object pair, Object date) {} }
+          private int algorithm = PublicKeyAlgorithmTags.ECDH;
+          private int reassigned = PublicKeyAlgorithmTags.X25519;
+          private int viaThis = PublicKeyAlgorithmTags.X25519;
+          int visible = PublicKeyAlgorithmTags.ECDH;
+          private int postQuantum = PublicKeyAlgorithmTags.MLKEM768_X25519;
+          void fromField() {
+            new BcPGPKeyPair(algorithm, null, null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void fromThisField() {
+            new BcPGPKeyPair(this.algorithm, null, null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void twoLocals() {
+            int first = PublicKeyAlgorithmTags.X25519;
+            int second = first;
+            new BcPGPKeyPair(second, null, null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void reassignedField() {
+            new BcPGPKeyPair(reassigned, null, null);
+            new BcPGPKeyPair(viaThis, null, null);
+          }
+          void change(int value) {
+            reassigned = value;
+            this.viaThis = value;
+          }
+          void visibleField() {
+            new BcPGPKeyPair(visible, null, null);
+          }
+          void postQuantumField() {
+            new BcPGPKeyPair(postQuantum, null, null);
+          }
+          private int literal = 18;
+          void literalField() {
+            new BcPGPKeyPair(literal, null, null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          void literalTwoLocals() {
+            int first = 25;
+            int second = first;
+            new BcPGPKeyPair(second, null, null); // :: CK-PQC-KEY-EXCHANGE
+          }
+          int visibleLiteral = 18;
+          void visibleLiteralField() {
+            new BcPGPKeyPair(visibleLiteral, null, null);
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle's packages are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {

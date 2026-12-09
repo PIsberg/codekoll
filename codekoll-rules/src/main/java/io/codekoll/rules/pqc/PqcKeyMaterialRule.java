@@ -63,8 +63,8 @@ public final class PqcKeyMaterialRule extends AbstractRule {
   @Override
   public String description() {
     return "Quantum-vulnerable key pair, key factory, key specification, key type or algorithm "
-        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA, pairing-based), and Bouncy Castle OpenPGP keys that both "
-        + "sign and encrypt";
+        + "parameters (RSA, EC, DSA, DH, XDH, EdDSA, pairing-based), and Bouncy Castle OpenPGP and "
+        + "PGPainless RSA keys that both sign and encrypt";
   }
 
   @Override
@@ -125,6 +125,7 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       @Override
       public Void visitMemberSelect(MemberSelectTree node, RuleContext ctx) {
         check(node, ctx);
+        checkDeclaration(node, ctx);
         return super.visitMemberSelect(node, ctx);
       }
 
@@ -132,6 +133,7 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       public Void visitIdentifier(IdentifierTree node, RuleContext ctx) {
         // A statically imported NamedParameterSpec.X25519.
         check(node, ctx);
+        checkDeclaration(node, ctx);
         return super.visitIdentifier(node, ctx);
       }
 
@@ -158,6 +160,22 @@ public final class PqcKeyMaterialRule extends AbstractRule {
       public Void visitBindingPattern(BindingPatternTree node, RuleContext ctx) {
         check(node, ctx);
         return super.visitBindingPattern(node, ctx);
+      }
+
+      /**
+       * A key type written only in declarations (#151): reported once per family per top-level
+       * class, at the first declaration, and not when the class reports the family another way.
+       * Measured on the #73 corpora (jjwt, santuario): every declaration would have added 145 and
+       * 19 findings to 36 and 50; this adds about 20 and 1, each a class otherwise uninventoried.
+       */
+      private void checkDeclaration(Tree node, RuleContext ctx) {
+        TreePath path = getCurrentPath();
+        PqcSites.matchKeyTypeDeclaration(path, ctx)
+            .filter(request -> !PqcSites.earlierKeyTypeDeclaration(path, request, ctx))
+            .filter(request -> !PqcSites.topLevelClassContains(path, ctx,
+                other -> !Collections.disjoint(other.keyFamilies(), request.keyFamilies())))
+            .ifPresent(request -> ctx.report(node,
+                PqcGuidance.keyMaterial(request.vulnerableNames(), request.role(), builtIn(ctx))));
       }
 
       private long start(TreePath path, Tree tree, RuleContext ctx) {

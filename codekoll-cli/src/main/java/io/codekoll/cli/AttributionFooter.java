@@ -48,7 +48,8 @@ final class AttributionFooter {
     if (!otherCauses.isEmpty()) {
       lines.add("  Not a missing dependency: " + otherCauses + ". --verbose names them.");
     }
-    lines.add("  Put the missing jars on --classpath. --verbose lists every skipped file.");
+    lines.add("  Put the missing jars on --classpath, or let the repository's own build supply them"
+        + " with --resolve build (this runs its build tool). --verbose lists every skipped file.");
     return List.copyOf(lines);
   }
 
