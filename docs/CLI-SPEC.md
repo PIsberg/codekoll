@@ -140,6 +140,14 @@ Selected with `--resolve <mode>`:
 | `auto` | `build` if opt-in was given, else `discover`. |
 | `none` | Only `--classpath` / config; nothing is discovered. |
 
+Whatever the mode, every discovered source root (main and test, every unit) is passed to javac as
+`-sourcepath`, so a type from a sibling module of a reactor that has not been built resolves from
+its sources (#198; on jjwt, 49 % to 97 % type-checked). Those files are read only to resolve
+types: a unit analyzes its own files, and a source-path file never produces a finding of another
+unit. A file that compiles without an error of its own but holds a type javac could not resolve,
+because a source-path file it relies on does not compile, is not type-checked either: it is
+skipped as `uses a type that does not resolve: <name>` and counted in the footer.
+
 `--classpath <cp>` (existing flag) is always *appended* to whatever a strategy produced, so the
 manual escape hatch composes instead of competing. A repeatable
 `--module-classpath <unitSelector>=<cp>` sets a classpath for one unit in a multi-module repo.

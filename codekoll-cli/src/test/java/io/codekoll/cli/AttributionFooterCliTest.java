@@ -75,6 +75,88 @@ class AttributionFooterCliTest {
   }
 
   @Test
+  void aSiblingModuleOfAnUnbuiltReactorResolvesFromItsSources() throws IOException {
+    // #198: nothing is built, so there is no core/target/classes. Without core's sources on the
+    // source path every file in app that names a core type failed attribution (jjwt: 230 files).
+    write("pom.xml", """
+        <project><groupId>t</groupId><artifactId>root</artifactId><version>1</version>
+          <packaging>pom</packaging><modules><module>core</module><module>app</module></modules>
+        </project>
+        """);
+    write("core/pom.xml", """
+        <project><groupId>t</groupId><artifactId>core</artifactId><version>1</version></project>
+        """);
+    write("app/pom.xml", """
+        <project><groupId>t</groupId><artifactId>app</artifactId><version>1</version></project>
+        """);
+    write("core/src/main/java/core/Lib.java", """
+        package core;
+        public class Lib {
+          public void hash() throws Exception {
+            java.security.MessageDigest.getInstance("MD5");
+          }
+        }
+        """);
+    write("app/src/main/java/app/Use.java", """
+        package app;
+        import core.Lib;
+        class Use {
+          void go() throws Exception { new Lib().hash(); }
+        }
+        """);
+
+    Run run = run();
+
+    assertFalse(run.stderr().contains("could not be type-checked"), run.stderr());
+    // core is analyzed once, as its own unit, not again as a source-path dependency of app.
+    assertEquals(1, run.report().split("Lib\\.java:", -1).length - 1, run.report());
+  }
+
+  @Test
+  void aFileLeftWithUnresolvedTypesByABrokenSiblingIsNotTypeChecked() throws IOException {
+    // javac reports core's missing import against core only. app then attributes "cleanly" with
+    // error types where core's signatures name the missing class, and a rule would run over them.
+    write("pom.xml", """
+        <project><groupId>t</groupId><artifactId>root</artifactId><version>1</version>
+          <packaging>pom</packaging><modules><module>core</module><module>app</module></modules>
+        </project>
+        """);
+    write("core/pom.xml", """
+        <project><groupId>t</groupId><artifactId>core</artifactId><version>1</version></project>
+        """);
+    write("app/pom.xml", """
+        <project><groupId>t</groupId><artifactId>app</artifactId><version>1</version></project>
+        """);
+    write("core/src/main/java/core/Lib.java", """
+        package core;
+        import org.missing.Thing;
+        public class Lib {
+          public Thing make() { return null; }
+        }
+        """);
+    write("app/src/main/java/app/Use.java", """
+        package app;
+        import core.Lib;
+        class Use {
+          Object go() { return new Lib().make(); }
+        }
+        """);
+
+    Run run = run("--verbose");
+
+    assertTrue(run.stderr().contains("warning: 2 of 2 files could not be type-checked"),
+        run.stderr());
+    assertTrue(run.stderr().contains("Use.java") && run.stderr().contains("Thing"),
+        run.stderr());
+  }
+
+  private void write(String relative, String text) throws IOException {
+    Path file = repo.resolve(relative);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text, StandardCharsets.UTF_8);
+  }
+
+  @Test
   void skippedFilesAreSummarizedUnlessVerbose() throws IOException {
     source("Ok", "package app; class Ok {}");
     source("NeedsLib", "package app; import org.missing.one.Thing; class NeedsLib {}");

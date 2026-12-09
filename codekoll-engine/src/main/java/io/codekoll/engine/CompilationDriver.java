@@ -49,6 +49,17 @@ public final class CompilationDriver {
    * @param classpath user classpath for type resolution of dependencies; empty for none
    */
   public CompilationDriver(int release, String classpath) {
+    this(release, classpath, List.of());
+  }
+
+  /**
+   * @param release the {@code --release} value passed to javac
+   * @param classpath user classpath for type resolution of dependencies; empty for none
+   * @param sourcePath source roots javac may read to resolve a type no analyzed file declares, such
+   *     as a sibling module of an unbuilt reactor; those files are attributed on demand but never
+   *     analyzed, so they produce no findings
+   */
+  public CompilationDriver(int release, String classpath, List<Path> sourcePath) {
     // -Xmaxerrs: javac reports at most 100 errors by default and drops the rest, so a file whose
     // only error came after the cap would look clean and be analyzed with unresolved types.
     List<String> opts = new ArrayList<>(List.of("--release", Integer.toString(release),
@@ -56,6 +67,13 @@ public final class CompilationDriver {
     if (!classpath.isEmpty()) {
       opts.add("-classpath");
       opts.add(classpath);
+    }
+    if (!sourcePath.isEmpty()) {
+      opts.add("-sourcepath");
+      opts.add(sourcePath.stream().map(Path::toString)
+          .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
+      // Attribute source-path files without writing class files for them.
+      opts.add("-implicit:none");
     }
     this.options = List.copyOf(opts);
   }
@@ -179,6 +197,11 @@ public final class CompilationDriver {
         // dependency cost, and one file importing three classes from it cost one.
         unresolvedBySource.getOrDefault(uri, Set.of())
             .forEach(name -> unresolved.merge(name, 1, Integer::sum));
+        continue;
+      }
+      String erroneous = ErroneousTypes.first(unit, trees);
+      if (erroneous != null) {
+        skipped.put(path, "uses a type that does not resolve: " + erroneous);
         continue;
       }
       SuppressionFilter filter = SuppressionFilter.forUnit(unit);

@@ -361,7 +361,7 @@ public final class Main implements Callable<Integer> {
     Attribution attribution = Attribution.empty();
     for (SourceUnit unit : workspace.units()) {
       AnalysisResult unitResult =
-          new CompilationDriver(unit.release(), unit.classpathString())
+          new CompilationDriver(unit.release(), unit.classpathString(), workspace.sourcePath())
               .analyzePaths(unit.files(), unit.testSourceRoots(), rules);
       findings.addAll(unitResult.findings());
       skipped.putAll(unitResult.skippedFiles());
