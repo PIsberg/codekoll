@@ -111,6 +111,19 @@ final class BuildClasspath {
     String executable() {
       return command.get(0);
     }
+
+    /**
+     * The command as a report may show it: the executable by file name, and the temp directory as
+     * {@code <tmp>}, so an uploaded report carries no path of this machine.
+     */
+    String reportedCommandLine() {
+      List<String> parts = new ArrayList<>(command.size());
+      Path exe = Path.of(executable()).getFileName();
+      parts.add(exe == null ? executable() : exe.toString());
+      String tmp = scratch.toString();
+      command.subList(1, command.size()).forEach(part -> parts.add(part.replace(tmp, "<tmp>")));
+      return String.join(" ", parts);
+    }
   }
 
   /**
@@ -257,12 +270,14 @@ final class BuildClasspath {
         Duration left = Duration.ofNanos(deadline - System.nanoTime());
         if (left.isNegative() || left.isZero()) {
           fail(diagnostics, "resolve: no time left in the " + timeout.toSeconds()
-              + " s budget for " + where(plan) + "; its units keep the discovered classpath");
+              + " s budget for " + where(plan) + "; its units keep the discovered classpath",
+              summary(plan, workspace.repoRoot()) + "not started, no time left in the " + timeout.toSeconds()
+              + " s budget");
           continue;
         }
         // The first plan gets the whole budget exactly, so a one-build repository sees the
         // timeout it asked for.
-        runOne(plan, i == 0 ? timeout : left, byModule, diagnostics, cache);
+        runOne(plan, i == 0 ? timeout : left, byModule, diagnostics, cache, workspace.repoRoot());
       }
     } finally {
       plans.forEach(BuildClasspath::discard);
@@ -271,12 +286,13 @@ final class BuildClasspath {
   }
 
   private void runOne(Plan plan, Duration timeout,
-      Map<Path, List<Path>> byModule, List<String> diagnostics, ClasspathCache cache) {
+      Map<Path, List<Path>> byModule, List<String> diagnostics, ClasspathCache cache, Path root) {
     try {
       ProcessRunner.Outcome outcome = runner.run(plan.command(), plan.directory(), timeout);
       if (outcome.timedOut()) {
         fail(diagnostics, "resolve: " + where(plan) + " timed out after " + timeout.toSeconds()
-            + " s; falling back to discover for its units");
+            + " s; falling back to discover for its units",
+            summary(plan, root) + "timed out after " + timeout.toSeconds() + " s");
         return;
       }
       Map<Path, List<Path>> found = read(plan);
@@ -284,20 +300,34 @@ final class BuildClasspath {
         fail(diagnostics, "resolve: " + where(plan) + " failed (exit " + outcome.exitCode()
             + (found.isEmpty() ? "); falling back to discover for its units"
                 : "); using the classpath of the modules it did resolve")
-            + ". Last output: " + oneLine(outcome.output()));
+            + ". Last output: " + oneLine(outcome.output()),
+            summary(plan, root) + "failed (exit " + outcome.exitCode() + ")");
       } else {
         cache.write(plan, found);
       }
       byModule.putAll(found);
     } catch (IOException e) {
       fail(diagnostics, "resolve: could not run " + plan.executable() + " (" + e.getMessage()
-          + "); falling back to discover for its units");
+          + "); falling back to discover for its units",
+          summary(plan, root) + "could not start " + plan.reportedCommandLine().split(" ", 2)[0]);
     }
   }
 
-  private void fail(List<String> diagnostics, String message) {
+  /**
+   * Records a failure: the full {@code message} on stderr, and {@code summary} for the report,
+   * which may be uploaded. The build tool's own output can hold credentials (a repository URL with
+   * a password) and local paths, so the summary names only the build, its repository-relative
+   * directory and the outcome.
+   */
+  private void fail(List<String> diagnostics, String message, String summary) {
     diagnostics.add(message);
-    failures.add(message);
+    failures.add(summary);
+  }
+
+  /** {@code resolve: Maven in examples/app: }, the directory relative to the repository root. */
+  private static String summary(Plan plan, Path root) {
+    String relative = key(root).relativize(key(plan.directory())).toString().replace('\\', '/');
+    return "resolve: " + plan.buildSystem().label() + " in " + (relative.isEmpty() ? "." : relative) + ": ";
   }
 
   /** Short enough to read in a list of twenty builds; --verbose prints the full commands. */

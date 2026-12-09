@@ -347,12 +347,15 @@ repo root, build system and unit count under `--verbose`, and the §6 attributio
   **Implemented (#203)** as `runs[0].invocations[0]`: `executionSuccessful` (always true, since a
   report is written only after the analysis finished; thresholds decide the exit code after it),
   `toolExecutionNotifications` (one warning per resolution failure: a build that failed, timed
-  out, could not start or ran out of budget, a declined prompt, no build to run), and
+  out, could not start or ran out of budget, a declined prompt, no build to run; each a summary
+  naming the build, its repository-relative directory and the outcome, never the build tool's
+  output, which can hold a repository password or local paths and stays on stderr), and
   `properties` with `codekollVersion`, `resolveMode` (what the run was allowed to do, so a build
   that fell back to discovery still says `build`), `unitCount`, `attribution`
   (`attributedFiles`, `discoveredFiles`, `percent`, rounded down as in the footer) and
-  `buildCommands` (the command lines run; a build served from the classpath cache ran nothing).
-  The driver also carries `version`. Not yet: the JSON `run` object of §7.4, which turns the
+  `buildCommands` (the command lines run, with the executable by file name and the temp directory
+  as `<tmp>`; a build served from the classpath cache ran nothing). The driver also carries
+  `version`, from the jar manifest's `Implementation-Version` (`dev` when run from classes). Not yet: the JSON `run` object of §7.4, which turns the
   JSON output from an array into an object and so changes its shape for every consumer.
 - `partialFingerprints.codekollBaselineId/v1` = the baseline identity of §8, so GitHub can track
   a finding across line-number churn.

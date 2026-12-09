@@ -426,14 +426,26 @@ class BuildResolutionCliTest {
     assertTrue(run.output().contains("\"resolveMode\": \"build\""), run.output());
     assertTrue(run.output().contains("dependency:build-classpath"), run.output());
     assertTrue(run.output().contains("\"unitCount\": 1"), run.output());
+    // A SARIF file is uploaded: no temp directory, no absolute path of the tool on this machine.
+    assertTrue(run.output().contains("\"mvn"), run.output());
+    assertTrue(run.output().contains("<tmp>"), run.output());
+    assertFalse(run.output().contains("codekoll-resolve-"), run.output());
   }
 
   @Test
   void sarifRecordsAFailedBuildAsANotification() throws IOException {
     maven();
     tool.exitCode = 1;
+    tool.output = "Could not transfer from https://deploy:s3cr3t@repo.example.com/maven2";
 
     Run run = run("--resolve", "build", "--no-cache", "--format", "sarif");
+
+    // The build's own output can hold credentials and local paths; the uploaded report gets a
+    // summary, the full text stays on stderr.
+    assertFalse(run.output().contains("s3cr3t"), run.output());
+    assertFalse(run.output().contains(repo.getFileName().toString()), run.output());
+    assertTrue(run.output().contains("Maven in .: failed (exit 1)"), run.output());
+    assertTrue(run.err().contains("s3cr3t"), "stderr keeps the full diagnostic: " + run.err());
 
     assertTrue(run.output().contains("\"toolExecutionNotifications\": [{\"level\": \"warning\""),
         run.output());

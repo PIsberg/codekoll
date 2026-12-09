@@ -416,13 +416,13 @@ public final class Main implements Callable<Integer> {
     } catch (IOException e) {
       diagnostics.add("resolve: could not prepare the build (" + e.getMessage()
           + "); falling back to discover");
-      resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
+      resolveFailures.add("resolve: could not prepare the build");
       return withDiagnostics(workspace, diagnostics);
     }
     if (plans.isEmpty()) {
       diagnostics.add("resolve: no Maven or Gradle build at " + workspace.repoRoot()
           + "; nothing to run, falling back to discover");
-      resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
+      resolveFailures.add("resolve: no Maven or Gradle build to run");
       return withDiagnostics(workspace, diagnostics);
     }
     ClasspathCache cache = noCache ? ClasspathCache.none()
@@ -470,7 +470,7 @@ public final class Main implements Callable<Integer> {
       plans.forEach(p -> diagnostics.add("resolve: running " + p.commandLine() + " in "
           + p.directory()));
     }
-    plans.forEach(p -> resolveCommands.add(p.commandLine()));
+    plans.forEach(p -> resolveCommands.add(p.reportedCommandLine()));
     BuildClasspath classpath = new BuildClasspath(processRunner);
     Workspace resolved = classpath.apply(withDiagnostics(workspace, diagnostics), plans, cached,
         timeout, cache);
