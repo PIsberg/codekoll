@@ -170,6 +170,36 @@ class PqcKeyMaterialRuleTest {
   }
 
   /**
+   * A cast through a type annotation or to an intersection type still names the key type (#151); a
+   * generic key type spelled the same ways is not reported.
+   */
+  @Test
+  void flagsAnnotatedAndIntersectionCasts() {
+    RuleTestHarness.assertFixture(rule, "P4C", """
+        import java.io.Serializable;
+        import java.lang.annotation.ElementType;
+        import java.lang.annotation.Target;
+        import java.security.Key;
+        import java.security.PublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        class P4C {
+          @Target(ElementType.TYPE_USE) @interface NonNull {}
+          Object annotated(Key key) {
+            return (@NonNull RSAPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object intersection(Key key) {
+            return (Serializable & ECPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object generic(Key key) {
+            Object a = (@NonNull PublicKey) key;
+            return (PublicKey & Serializable) key;
+          }
+        }
+        """);
+  }
+
+  /**
    * The Java 21 spelling of the instanceof chain: a type pattern in a switch, and a pattern nested in
    * a record pattern. The pattern of an instanceof is reported once, not once as the test and once as
    * the binding (#151).

@@ -1,5 +1,6 @@
 package io.codekoll.rules.pqc;
 
+import com.sun.source.tree.AnnotatedTypeTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CaseTree;
@@ -10,6 +11,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.InstanceOfTree;
+import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -1126,9 +1128,21 @@ final class PqcSites {
 
   /**
    * {@code (RSAPublicKey) key}, {@code key instanceof ECPublicKey ec}, {@code case RSAPublicKey rsa ->},
-   * {@code o instanceof Holder(RSAPublicKey rsa)}.
+   * {@code o instanceof Holder(RSAPublicKey rsa)}, also through a type annotation or an intersection
+   * cast.
    */
   private static Optional<Request> matchKeyType(TreePath path, Tree site, Tree typeTree, RuleContext ctx) {
+    // (@NonNull RSAPublicKey) key names the annotated type; (Serializable & ECPublicKey) key names
+    // each bound, and the first key type among them is the one reported.
+    if (typeTree instanceof AnnotatedTypeTree annotated) {
+      return matchKeyType(path, site, annotated.getUnderlyingType(), ctx);
+    }
+    if (typeTree instanceof IntersectionTypeTree intersection) {
+      return intersection.getBounds().stream()
+          .map(bound -> matchKeyType(path, site, bound, ctx))
+          .flatMap(Optional::stream)
+          .findFirst();
+    }
     @Nullable Name simpleName = simpleNameOf(typeTree);
     if (simpleName == null || !isOneOf(simpleName, KEY_TYPE_SIMPLE_NAMES)) {
       return Optional.empty();
