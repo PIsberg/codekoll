@@ -2010,6 +2010,11 @@ final class PqcSites {
    * a literal. Null for anything read at run time.
    */
   private static @Nullable Integer intConstant(TreePath expression, RuleContext ctx) {
+    return intConstant(expression, ctx, 0);
+  }
+
+  /** Follows effectively final locals and unchanged fields (#150) up to {@code MAX_LOCAL_DEPTH} deep. */
+  private static @Nullable Integer intConstant(TreePath expression, RuleContext ctx, int depth) {
     if (expression.getLeaf() instanceof LiteralTree literal) {
       return literal.getValue() instanceof Integer value ? value : null;
     }
@@ -2019,13 +2024,17 @@ final class PqcSites {
     if (variable.getConstantValue() instanceof Integer value) {
       return value;
     }
-    @Nullable TreePath initializer = variable.getKind() == ElementKind.LOCAL_VARIABLE
-        ? effectivelyFinalInitializer(expression, variable, ctx)
-        : null;
-    return initializer != null && initializer.getLeaf() instanceof LiteralTree literal
-            && literal.getValue() instanceof Integer value
-        ? value
-        : null;
+    if (depth >= MAX_LOCAL_DEPTH) {
+      return null;
+    }
+    @Nullable TreePath initializer = switch (variable.getKind()) {
+      case LOCAL_VARIABLE -> expression.getLeaf() instanceof IdentifierTree
+          ? effectivelyFinalInitializer(expression, variable, ctx)
+          : null;
+      case FIELD -> unchangedFieldInitializer(variable, ctx);
+      default -> null;
+    };
+    return initializer == null ? null : intConstant(initializer, ctx, depth + 1);
   }
 
   /**
@@ -2035,23 +2044,89 @@ final class PqcSites {
    * PublicKeyAlgorithmTags.ECDH}). Null for anything else, a literal or a method call included.
    */
   private static @Nullable TreePath pgpIdPath(TreePath argument, RuleContext ctx) {
+    return pgpIdPath(argument, ctx, 0);
+  }
+
+  /**
+   * Follows an effectively final local to its initializer, also through further locals, and a
+   * field that is not itself an algorithm id to its initializer when nothing can change it: final,
+   * or private and assigned nowhere in the compilation unit (#150).
+   */
+  private static @Nullable TreePath pgpIdPath(TreePath argument, RuleContext ctx, int depth) {
     Tree leaf = argument.getLeaf();
-    if (leaf instanceof MemberSelectTree) {
-      return argument;
-    }
-    if (!(leaf instanceof IdentifierTree)) {
+    if (!(leaf instanceof MemberSelectTree) && !(leaf instanceof IdentifierTree)) {
       return null;
     }
     @Nullable Element element = ctx.trees().getElement(argument);
     if (element instanceof VariableElement local && local.getKind() == ElementKind.LOCAL_VARIABLE) {
-      @Nullable TreePath initializer = effectivelyFinalInitializer(argument, local, ctx);
-      return initializer != null && isConstantSite(initializer.getLeaf())
-              && !(ctx.trees().getElement(initializer) instanceof VariableElement inner
-                  && inner.getKind() == ElementKind.LOCAL_VARIABLE)
-          ? initializer
+      @Nullable TreePath initializer = depth < MAX_LOCAL_DEPTH && leaf instanceof IdentifierTree
+          ? effectivelyFinalInitializer(argument, local, ctx)
           : null;
+      return initializer == null ? null : pgpIdPath(initializer, ctx, depth + 1);
     }
-    return element != null && element.getKind() == ElementKind.FIELD ? argument : null;
+    if (element instanceof VariableElement field && field.getKind() == ElementKind.FIELD
+        && depth < MAX_LOCAL_DEPTH && !isPgpAlgorithmId(argument, ctx)) {
+      @Nullable TreePath initializer = unchangedFieldInitializer(field, ctx);
+      if (initializer != null) {
+        return pgpIdPath(initializer, ctx, depth + 1);
+      }
+    }
+    return leaf instanceof MemberSelectTree || element != null && element.getKind() == ElementKind.FIELD
+        ? argument
+        : null;
+  }
+
+  /**
+   * The initializer of a field declared in this compilation unit that nothing can change: final, or
+   * private and never assigned, incremented or compound-assigned in the unit (only the unit can
+   * reach a private field). Null otherwise.
+   */
+  private static @Nullable TreePath unchangedFieldInitializer(VariableElement field, RuleContext ctx) {
+    boolean isFinal = field.getModifiers().contains(Modifier.FINAL);
+    if (!isFinal && !field.getModifiers().contains(Modifier.PRIVATE)) {
+      return null;
+    }
+    @Nullable TreePath declaration = ctx.trees().getPath(field);
+    if (declaration == null || !declaration.getCompilationUnit().equals(ctx.unit())
+        || !(declaration.getLeaf() instanceof VariableTree variable) || variable.getInitializer() == null) {
+      return null;
+    }
+    if (!isFinal) {
+      AtomicBoolean assigned = new AtomicBoolean();
+      new TreePathScanner<Void, Void>() {
+        @Override
+        public Void visitAssignment(AssignmentTree node, Void unused) {
+          target(node.getVariable());
+          return super.visitAssignment(node, unused);
+        }
+
+        @Override
+        public Void visitCompoundAssignment(CompoundAssignmentTree node, Void unused) {
+          target(node.getVariable());
+          return super.visitCompoundAssignment(node, unused);
+        }
+
+        @Override
+        public Void visitUnary(UnaryTree node, Void unused) {
+          Tree.Kind kind = node.getKind();
+          if (kind == Tree.Kind.POSTFIX_INCREMENT || kind == Tree.Kind.PREFIX_INCREMENT
+              || kind == Tree.Kind.POSTFIX_DECREMENT || kind == Tree.Kind.PREFIX_DECREMENT) {
+            target(node.getExpression());
+          }
+          return super.visitUnary(node, unused);
+        }
+
+        private void target(ExpressionTree target) {
+          if (field.equals(ctx.trees().getElement(new TreePath(getCurrentPath(), target)))) {
+            assigned.set(true);
+          }
+        }
+      }.scan(new TreePath(declaration.getCompilationUnit()), null);
+      if (assigned.get()) {
+        return null;
+      }
+    }
+    return new TreePath(declaration, variable.getInitializer());
   }
 
   /** The field name a qualified or bare field access is written with. */

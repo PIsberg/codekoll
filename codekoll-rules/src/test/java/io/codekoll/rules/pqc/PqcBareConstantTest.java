@@ -133,7 +133,7 @@ class PqcBareConstantTest {
           int general = PublicKeyAlgorithmTags.RSA_GENERAL;
           new BcPGPKeyPair(general, null, null); // km
           int copy = algorithm;
-          new BcPGPKeyPair(copy, null, null);
+          new BcPGPKeyPair(copy, null, null); // kex
         }
       }
       """;
