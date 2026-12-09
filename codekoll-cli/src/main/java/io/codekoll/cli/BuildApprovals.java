@@ -3,6 +3,7 @@ package io.codekoll.cli;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
@@ -98,8 +99,7 @@ final class BuildApprovals {
     try {
       MessageDigest sha = sha256();
       for (String part : List.of(directory.toRealPath().toString(), executable, print.get())) {
-        sha.update(part.getBytes(StandardCharsets.UTF_8));
-        sha.update((byte) 0);
+        field(sha, part.getBytes(StandardCharsets.UTF_8));
       }
       return Optional.of(HexFormat.of().formatHex(sha.digest()));
     } catch (IOException e) {
@@ -132,17 +132,26 @@ final class BuildApprovals {
     try {
       MessageDigest sha = sha256();
       for (Path path : files) {
-        sha.update(repoRoot.relativize(path).toString().getBytes(StandardCharsets.UTF_8));
-        sha.update((byte) 0);
-        try (InputStream in = new DigestInputStream(Files.newInputStream(path), sha)) {
+        field(sha, repoRoot.relativize(path).toString().getBytes(StandardCharsets.UTF_8));
+        MessageDigest content = sha256();
+        try (InputStream in = new DigestInputStream(Files.newInputStream(path), content)) {
           in.transferTo(OutputStream.nullOutputStream());
         }
-        sha.update((byte) 0);
+        field(sha, content.digest());
       }
       return Optional.of(HexFormat.of().formatHex(sha.digest()));
     } catch (IOException e) {
       return Optional.empty();
     }
+  }
+
+  /**
+   * Adds one length-prefixed field, so no field's bytes can imitate a boundary: a file holding a
+   * NUL is not two files. File contents go in as their own SHA-256 for the same reason.
+   */
+  private static void field(MessageDigest sha, byte[] value) {
+    sha.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
+    sha.update(value);
   }
 
   private static MessageDigest sha256() {

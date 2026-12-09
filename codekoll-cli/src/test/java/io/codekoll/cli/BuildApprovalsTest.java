@@ -29,6 +29,21 @@ class BuildApprovalsTest {
   }
 
   /**
+   * A NUL inside a file must not imitate the boundary between two files: one file holding
+   * "X\\0b\\0Y" and two files "X" and "Y" are different builds.
+   */
+  @Test
+  void contentCannotForgeAFileBoundary() throws IOException {
+    Files.write(repo.resolve("a"), new byte[] {'X', 0, 'b', 0, 'Y'});
+    new BuildApprovals(cache, repo, 100).approve(repo, "mvn");
+
+    Files.write(repo.resolve("a"), new byte[] {'X'});
+    Files.write(repo.resolve("b"), new byte[] {'Y'});
+
+    assertFalse(new BuildApprovals(cache, repo, 100).approved(repo, "mvn"));
+  }
+
+  /**
    * A repository too large to fingerprint completely cannot be approved once and for all: a
    * change past the cap would go unseen, so the question is asked every time.
    */
