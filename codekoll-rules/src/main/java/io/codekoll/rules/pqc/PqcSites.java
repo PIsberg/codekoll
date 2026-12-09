@@ -208,6 +208,20 @@ final class PqcSites {
   private static final List<String> SSHD_SECURITY_METHODS = List.copyOf(SSHD_SECURITY_FACTORIES.keySet());
 
   /**
+   * {@code resolveSecurityEntityFactory(KeyPairGenerator.class, "RSA", registrar)}, which each wrapper
+   * above calls before {@code getInstance(algorithm)} (2.20.1, javap -c): the engine class literal
+   * picks the request type, as the wrapper's name does.
+   */
+  private static final String SSHD_ENTITY_FACTORY = "resolveSecurityEntityFactory";
+  private static final Map<String, RequestType> SSHD_ENTITY_TYPES = Map.of(
+      "java.security.KeyPairGenerator", RequestType.KEY_PAIR_GENERATOR,
+      "java.security.Signature", RequestType.SIGNATURE,
+      "javax.crypto.KeyAgreement", RequestType.KEY_AGREEMENT,
+      "javax.crypto.Cipher", RequestType.CIPHER,
+      "java.security.KeyFactory", RequestType.KEY_FACTORY,
+      "java.security.AlgorithmParameters", RequestType.ALGORITHM_PARAMETERS);
+
+  /**
    * Google Tink's subtle key generation and raw agreement helpers (1.24.0, read with javap), by owner
    * and method, with the JCA request each stands for: they choose a classical algorithm without any
    * Tink parameters class, and the JCA request's classification and advice fit them.
@@ -2401,10 +2415,26 @@ final class PqcSites {
     ExpressionTree select = call.getMethodSelect();
     @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
         : select instanceof IdentifierTree identifier ? identifier.getName() : null;
-    if (method == null || call.getArguments().size() != 1 || !isOneOf(method, SSHD_SECURITY_METHODS)) {
+    if (method == null) {
       return Optional.empty();
     }
-    RequestType type = SSHD_SECURITY_FACTORIES.getOrDefault(method.toString(), RequestType.SIGNATURE);
+    @Nullable RequestType type;
+    if (method.contentEquals(SSHD_ENTITY_FACTORY) && call.getArguments().size() == 3) {
+      ExpressionTree engine = call.getArguments().get(0);
+      type = engine instanceof MemberSelectTree literal && literal.getIdentifier().contentEquals("class")
+          && ctx.trees().getElement(new TreePath(new TreePath(path, engine), literal.getExpression()))
+              instanceof TypeElement engineType
+          ? SSHD_ENTITY_TYPES.get(engineType.getQualifiedName().toString())
+          : null;
+    } else if (call.getArguments().size() == 1 && isOneOf(method, SSHD_SECURITY_METHODS)) {
+      type = SSHD_SECURITY_FACTORIES.get(method.toString());
+    } else {
+      type = null;
+    }
+    if (type == null) {
+      return Optional.empty();
+    }
+    int algorithm = method.contentEquals(SSHD_ENTITY_FACTORY) ? 1 : 0;
     @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
     if (!(element instanceof ExecutableElement executable && executable.getModifiers().contains(Modifier.STATIC)
         && executable.getEnclosingElement() instanceof TypeElement owner
@@ -2412,7 +2442,7 @@ final class PqcSites {
         && owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE))) {
       return Optional.empty();
     }
-    return request(call, type, single(new TreePath(path, call.getArguments().get(0)), ctx));
+    return request(call, type, single(new TreePath(path, call.getArguments().get(algorithm)), ctx));
   }
 
   /**
