@@ -16,8 +16,8 @@ Sync Impact Report
   ✅ .specify/templates/tasks-template.md (generic task types cover rule, fixture and example tasks; no edit needed)
   ✅ .specify/templates/commands/ (directory absent in this install; nothing to check)
 - Follow-up TODOs:
-  - The codekoll skill (.claude/skills/codekoll/SKILL.md) states JaCoCo >= 90% line / 85% branch,
-    while pom.xml enforces 50% / 40%. Principle V follows pom.xml; reconcile the skill text.
+  - Resolved (#115): the codekoll skill (.claude/skills/codekoll/SKILL.md) stated JaCoCo >= 90% line /
+    85% branch while pom.xml enforces 50% / 40%; the skill now states pom.xml's values.
 -->
 
 # Codekoll Constitution

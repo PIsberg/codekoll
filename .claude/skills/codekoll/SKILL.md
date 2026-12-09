@@ -33,7 +33,7 @@ Authoritative documents — read before non-trivial changes, keep in sync with y
 - Every `Rule` is registered in `module-info` `provides`, has a `RulePack`, and has non-empty `description()`, `explanation()`, `fix()`.
 - Rules are method-local (a few are class-local where SPEC says so, e.g. CK-PROXY-SELF-INVOKE): no interprocedural analysis in v1. If a detection idea needs cross-method flow, it goes to SPEC §11 Future Work instead.
 - Precision policy (SPEC §8): prefer false negatives over false positives. Heuristic rules are INFO severity. Every exemption is contract + has a negative fixture.
-- Quality gates all fail the build: Checkstyle, PMD, SpotBugs(+findsecbugs), Error Prone, NullAway (JSpecify `@NullMarked` everywhere), ArchUnit, JaCoCo (≥90% line / ≥85% branch). Suppressions are per-site with a justification comment, never global.
+- Quality gates all fail the build: Checkstyle, PMD, SpotBugs(+findsecbugs), Error Prone, NullAway (JSpecify `@NullMarked` everywhere), ArchUnit, JaCoCo (≥50% line / ≥40% branch per module: `jacoco.line.minimum` and `jacoco.branch.minimum` in the root pom.xml, the values the build enforces). Suppressions are per-site with a justification comment, never global.
 
 ## Commands
 
