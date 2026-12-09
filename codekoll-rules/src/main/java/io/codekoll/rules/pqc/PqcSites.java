@@ -298,6 +298,22 @@ final class PqcSites {
    * same name.
    */
   private static final String TINK_PACKAGE = "com.google.crypto.tink.";
+  /** Tink's protobuf messages, where the legacy key formats live. */
+  private static final String TINK_PROTO_PACKAGE = "com.google.crypto.tink.proto.";
+  /**
+   * The only Tink 1.24.0 proto setters taking an EllipticCurveType (javap over every proto builder),
+   * by message and setter: the message gives the role.
+   */
+  private static final Map<String, RequestType> TINK_PROTO_CURVE_SETTERS = Map.of(
+      "EcdsaParams.setCurve", RequestType.TINK_SIGNATURE,
+      "EciesHkdfKemParams.setCurveType", RequestType.TINK_HYBRID);
+  /** The catalog name a curve stands for in an ECDSA key; CURVE25519 is no ECDSA curve. */
+  private static final Map<String, String> TINK_PROTO_ECDSA_CURVES = Map.of(
+      "NIST_P256", "EcdsaParameters", "NIST_P384", "EcdsaParameters", "NIST_P521", "EcdsaParameters");
+  /** The catalog name a curve stands for in an ECIES KEM. */
+  private static final Map<String, String> TINK_PROTO_ECIES_CURVES = Map.of(
+      "NIST_P256", "EciesParameters", "NIST_P384", "EciesParameters", "NIST_P521", "EciesParameters",
+      "CURVE25519", "DHKEM_X25519_HKDF_SHA256");
   private static final List<String> TINK_FACTORIES = List.of("builder", "create");
   /** Classes whose builder() or create() picks the algorithm the class is named for. */
   private static final List<String> TINK_PARAMETER_CLASSES = List.of("EcdsaParameters",
@@ -879,6 +895,9 @@ final class PqcSites {
       }
       if (library.isEmpty()) {
         library = matchPgpainlessCall(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchTinkProtoCurve(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
         library = matchKexSetting(path, call, factory, ctx);
@@ -1867,6 +1886,39 @@ final class PqcSites {
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
         ? Optional.of(new Request(call, RequestType.OPENPGP, List.of(new Named(name, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code EcdsaParams.newBuilder().setCurve(EllipticCurveType.NIST_P256)} or
+   * {@code EciesHkdfKemParams.newBuilder().setCurveType(EllipticCurveType.CURVE25519)}: a Tink proto
+   * curve, whose role the message it is set on gives. The argument must resolve to the constant of
+   * Tink's own EllipticCurveType; a variable or the int {@code setCurveValue} is not guessed at.
+   */
+  private static Optional<Request> matchTinkProtoCurve(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (call.getArguments().size() != 1
+        || !(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement method)
+        || !(method.getEnclosingElement() instanceof TypeElement builder)
+        || !builder.getSimpleName().contentEquals("Builder")
+        || !(builder.getEnclosingElement() instanceof TypeElement message)
+        || !message.getQualifiedName().toString().startsWith(TINK_PROTO_PACKAGE)) {
+      return Optional.empty();
+    }
+    @Nullable RequestType type = TINK_PROTO_CURVE_SETTERS.get(message.getSimpleName() + "." + method.getSimpleName());
+    ExpressionTree argument = call.getArguments().get(0);
+    if (type == null
+        || !(ctx.trees().getElement(new TreePath(path, argument)) instanceof VariableElement curve)
+        || curve.getKind() != ElementKind.ENUM_CONSTANT
+        || !(curve.getEnclosingElement() instanceof TypeElement curveType)
+        || !curveType.getSimpleName().contentEquals("EllipticCurveType")
+        || !curveType.getQualifiedName().toString().startsWith(TINK_PROTO_PACKAGE)) {
+      return Optional.empty();
+    }
+    String constant = curve.getSimpleName().toString();
+    @Nullable String name = (type == RequestType.TINK_SIGNATURE ? TINK_PROTO_ECDSA_CURVES : TINK_PROTO_ECIES_CURVES)
+        .get(constant);
+    return name == null ? Optional.empty() : PqcCatalog.classify(type, name)
+        .map(found -> new Request(call, type, List.of(new Named("EllipticCurveType." + constant, found))));
   }
 
   /**
