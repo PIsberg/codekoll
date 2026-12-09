@@ -636,6 +636,105 @@ final class PqcSites {
     return Optional.empty();
   }
 
+  /**
+   * A key type written in a declaration (#151): the type of a field, parameter, local or record
+   * component, a return type, a type argument or bound, an {@code extends}/{@code implements}
+   * clause. Not a cast, a type test or a pattern, which {@link #match} reports as sites of their
+   * own; not an import, an annotation or a class literal, which declare nothing.
+   */
+  static Optional<Request> matchKeyTypeDeclaration(TreePath path, RuleContext ctx) {
+    Tree leaf = path.getLeaf();
+    TreePath parent = path.getParentPath();
+    if (!(leaf instanceof IdentifierTree || leaf instanceof MemberSelectTree) || parent == null
+        // RSAPublicKey.class, or a static member of the type: an expression, not a declaration.
+        || parent.getLeaf() instanceof MemberSelectTree) {
+      return Optional.empty();
+    }
+    @Nullable Name name = simpleNameOf(leaf);
+    if (name == null || !isOneOf(name, KEY_TYPE_SIMPLE_NAMES)) {
+      return Optional.empty();
+    }
+    for (TreePath up = parent; up != null; up = up.getParentPath()) {
+      Tree tree = up.getLeaf();
+      if (tree instanceof ImportTree || tree instanceof TypeCastTree || tree instanceof InstanceOfTree
+          || tree instanceof com.sun.source.tree.AnnotationTree) {
+        return Optional.empty();
+      }
+      if (tree instanceof VariableTree) {
+        // A pattern's variable is the pattern itself, reported by match.
+        TreePath holder = up.getParentPath();
+        if (holder != null && holder.getLeaf() instanceof BindingPatternTree) {
+          return Optional.empty();
+        }
+        break;
+      }
+      if (tree instanceof com.sun.source.tree.StatementTree || tree instanceof ClassTree
+          || tree instanceof MethodTree) {
+        break;
+      }
+    }
+    return matchKeyType(parent, leaf, leaf, ctx);
+  }
+
+  /**
+   * Whether an earlier key type declaration of a family {@code request} shares sits in the same
+   * top-level class: one finding per family per class, at the first declaration.
+   */
+  static boolean earlierKeyTypeDeclaration(TreePath path, Request request, RuleContext ctx) {
+    long start = ctx.trees().getSourcePositions().getStartPosition(path.getCompilationUnit(),
+        path.getLeaf());
+    return anyInTopLevelClass(path, site -> (site.getLeaf() instanceof IdentifierTree
+            || site.getLeaf() instanceof MemberSelectTree)
+        && ctx.trees().getSourcePositions().getStartPosition(site.getCompilationUnit(), site.getLeaf())
+            < start
+        && matchKeyTypeDeclaration(site, ctx)
+            .filter(other -> !java.util.Collections.disjoint(other.keyFamilies(), request.keyFamilies()))
+            .isPresent());
+  }
+
+  /**
+   * Whether the top-level class around {@code path} holds a vulnerable request satisfying
+   * {@code test}: a factory, constant, cast or pattern of any of the three pqc rules.
+   */
+  static boolean topLevelClassContains(TreePath path, RuleContext ctx, Predicate<Request> test) {
+    return anyInTopLevelClass(path, site -> match(site, ctx)
+        .filter(request -> !request.vulnerable().isEmpty())
+        .filter(test)
+        .isPresent());
+  }
+
+  private static boolean anyInTopLevelClass(TreePath path, Predicate<TreePath> test) {
+    TreePath top = null;
+    for (TreePath up = path; up != null; up = up.getParentPath()) {
+      if (up.getLeaf() instanceof ClassTree) {
+        top = up;
+      }
+    }
+    if (top == null) {
+      return false;
+    }
+    AtomicBoolean found = new AtomicBoolean();
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void scan(Tree tree, Void unused) {
+        if (found.get() || tree == null) {
+          return null;
+        }
+        if (tree instanceof MethodInvocationTree || tree instanceof NewClassTree
+            || tree instanceof MemberSelectTree || tree instanceof IdentifierTree
+            || tree instanceof MemberReferenceTree || tree instanceof TypeCastTree
+            || tree instanceof InstanceOfTree || tree instanceof BindingPatternTree) {
+          if (test.test(new TreePath(getCurrentPath(), tree))) {
+            found.set(true);
+            return null;
+          }
+        }
+        return super.scan(tree, unused);
+      }
+    }.scan(top, null);
+    return found.get();
+  }
+
   /** Whether the method enclosing {@code path} contains a factory call satisfying {@code test}. */
   static boolean enclosingMethodContains(TreePath path, RuleContext ctx, Predicate<Request> test) {
     return anyInEnclosingMethod(path, site -> !isConstantSite(site.getLeaf())

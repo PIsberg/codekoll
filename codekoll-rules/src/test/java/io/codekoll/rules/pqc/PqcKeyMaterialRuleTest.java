@@ -242,6 +242,74 @@ class PqcKeyMaterialRuleTest {
     assertEquals(1, findings.size(), findings::toString);
   }
 
+  /**
+   * A key type written only in declarations (#151): reported once per family per top-level class,
+   * at the first such declaration, so a class whose only RSA dependence is a field or a signature
+   * is inventoried without one finding per parameter. Measured on the #73 corpora: every
+   * declaration would add 145 findings to jjwt's 36; this adds about 20.
+   */
+  @Test
+  void flagsTheFirstKeyTypeDeclarationOfEachFamilyInAClass() {
+    RuleTestHarness.assertFixture(rule, "P4E", """
+        import java.security.interfaces.ECPrivateKey;
+        import java.security.interfaces.RSAPublicKey;
+        import java.util.Map;
+        class P4E {
+          private RSAPublicKey key; // :: CK-PQC-KEY-MATERIAL
+          RSAPublicKey get() {
+            return key;
+          }
+          void set(RSAPublicKey replacement) {
+            key = replacement;
+          }
+          Map<String, ECPrivateKey> byId; // :: CK-PQC-KEY-MATERIAL
+          record Holder(RSAPublicKey inner, ECPrivateKey other) {}
+        }
+        """);
+    RuleTestHarness.assertFixture(rule, "P4F", """
+        import java.security.interfaces.DSAKey;
+        import java.security.interfaces.RSAKey;
+        interface P4F<K extends RSAKey> { // :: CK-PQC-KEY-MATERIAL
+          K key();
+          java.security.interfaces.ECPublicKey ec(); // :: CK-PQC-KEY-MATERIAL
+          abstract class Impl implements DSAKey {} // :: CK-PQC-KEY-MATERIAL
+        }
+        """);
+  }
+
+  /**
+   * Silent when the class already reports the family another way (a factory, a cast, a signature),
+   * and for what is not a declaration of a key: an import, a class literal, a generic key type.
+   */
+  @Test
+  void keyTypeDeclarationsAreSilentWhenTheClassAlreadyReportsTheFamily() {
+    RuleTestHarness.assertFixture(rule, "N4E", """
+        import java.security.Key;
+        import java.security.KeyFactory;
+        import java.security.PublicKey;
+        import java.security.Signature;
+        import java.security.interfaces.DSAPublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        class N4E {
+          private RSAPublicKey rsa;
+          private ECPublicKey ec;
+          private DSAPublicKey dsa;
+          private PublicKey generic;
+          Class<?> literal = java.security.interfaces.XECPublicKey.class;
+          KeyFactory rsaFactory() throws Exception {
+            return KeyFactory.getInstance("RSA"); // :: CK-PQC-KEY-MATERIAL
+          }
+          Object cast(Key key) {
+            return (ECPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Signature dsaSignature() throws Exception {
+            return Signature.getInstance("SHA256withDSA");
+          }
+        }
+        """);
+  }
+
   /** Deeper patterns, guards, the dedupe against a factory of the same family, and look-alikes. */
   @Test
   void keyTypePatternsFollowTheSameRulesAsCasts() {
