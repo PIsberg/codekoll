@@ -195,6 +195,17 @@ class BuildResolutionCliTest {
   }
 
   @Test
+  void moduleClasspathSurvivesTheBuildsClasspath() throws IOException {
+    maven();
+    Path extra = Files.createDirectories(elsewhere.resolve("extra"));
+
+    Run run = run("--resolve", "build", "--module-classpath", ".=" + extra, "--print-workspace");
+
+    assertEquals(0, run.exitCode(), run.output());
+    assertTrue(reportsClasspathEntries(run, 3), run.output());
+  }
+
+  @Test
   void allowBuildExecutionAloneEnablesBuildMode() throws IOException {
     maven();
 

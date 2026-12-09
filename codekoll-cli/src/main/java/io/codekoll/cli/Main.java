@@ -104,6 +104,11 @@ public final class Main implements Callable<Integer> {
   private final List<String> resolveCommands = new ArrayList<>();
   private final List<String> resolveFailures = new ArrayList<>();
 
+  @Option(names = "--module-classpath", paramLabel = "<unit>=<cp>",
+      description = "Classpath appended to one unit's resolved classpath, the unit named as "
+          + "--print-workspace prints it. Repeatable.")
+  private List<String> moduleClasspath = new ArrayList<>();
+
   @Option(names = "--no-cache",
       description = "Neither read nor write the build classpath cache.")
   private boolean noCache;
@@ -253,11 +258,13 @@ public final class Main implements Callable<Integer> {
     Map<String, Severity> severityOverrides;
     boolean build;
     Duration buildTimeout;
+    Map<String, List<Path>> perUnit;
     try {
       build = buildExecutionAllowed(settings);
       buildTimeout = BuildClasspath.parseTimeout(
           settings.string("resolve.timeout", resolveTimeout, "120s"));
       workspace = new WorkspaceDiscovery(options(settings)).discover(paths);
+      perUnit = moduleClasspaths(workspace);
       rules = settings.select(allRules, ruleIds, packs);
       severityOverrides = settings.severityOverrides(allRules);
     } catch (ConfigException | IllegalArgumentException e) {
@@ -268,6 +275,7 @@ public final class Main implements Callable<Integer> {
     if (build) {
       workspace = resolveByBuild(workspace, buildTimeout);
     }
+    workspace = withModuleClasspaths(workspace, perUnit);
 
     if (printWorkspace) {
       printWorkspace(workspace, out);
@@ -490,6 +498,55 @@ public final class Main implements Callable<Integer> {
       sb.append(c < 0x20 || (c >= 0x7f && c <= 0x9f) ? '?' : c);
     }
     return sb.toString();
+  }
+
+  /**
+   * Parses {@code --module-classpath} against the discovered units, before any build runs, so a
+   * misspelt unit is a usage error rather than a classpath that silently applies to nothing.
+   */
+  private Map<String, List<Path>> moduleClasspaths(Workspace workspace) {
+    Map<String, List<Path>> perUnit = new LinkedHashMap<>();
+    for (String value : moduleClasspath) {
+      int eq = value.indexOf('=');
+      if (eq <= 0) {
+        throw new IllegalArgumentException("--module-classpath: expected <unit>=<classpath>, got '"
+            + value + "'");
+      }
+      String unit = value.substring(0, eq);
+      if (workspace.units().stream().noneMatch(u -> u.name().equals(unit))) {
+        throw new IllegalArgumentException("--module-classpath: no unit named '" + unit
+            + "'; the units are " + String.join(", ",
+                workspace.units().stream().map(SourceUnit::name).toList())
+            + " (see --print-workspace)");
+      }
+      List<Path> entries = perUnit.computeIfAbsent(unit, u -> new ArrayList<>());
+      for (String part : value.substring(eq + 1).split(java.io.File.pathSeparator, -1)) {
+        if (!part.isBlank()) {
+          entries.add(Path.of(part.strip()));
+        }
+      }
+    }
+    return perUnit;
+  }
+
+  /** Appends each unit's {@code --module-classpath} after whatever the strategy resolved. */
+  private static Workspace withModuleClasspaths(Workspace workspace, Map<String, List<Path>> perUnit) {
+    if (perUnit.isEmpty()) {
+      return workspace;
+    }
+    List<SourceUnit> units = new ArrayList<>(workspace.units().size());
+    for (SourceUnit unit : workspace.units()) {
+      List<Path> extra = perUnit.get(unit.name());
+      if (extra == null) {
+        units.add(unit);
+      } else {
+        List<Path> entries = new ArrayList<>(unit.classpath());
+        extra.stream().filter(p -> !entries.contains(p)).forEach(entries::add);
+        units.add(unit.withClasspath(entries));
+      }
+    }
+    return new Workspace(workspace.repoRoot(), workspace.buildSystem(), units,
+        workspace.sourcePath(), workspace.diagnostics());
   }
 
   private static Workspace withDiagnostics(Workspace workspace, List<String> diagnostics) {

@@ -289,8 +289,8 @@ The milestone that decides whether type-aware rules actually work on someone els
       module named `target`, on a convention plugin, on a purged jar; refresh, bypass, no prompt
       on a hit, no cache inside the repository). **Deviation:** keyed by a SHA-256 of the build
       definitions' content per build root, not mtime+size per unit (CLI-SPEC §4.2).
-- [ ] `--classpath` appends rather than replaces; `--module-classpath <unit>=<cp>` per unit.
-      (The first half holds since Milestone 11; `--module-classpath` is not implemented.)
+- [x] `--classpath` appends rather than replaces; `--module-classpath <unit>=<cp>` per unit.
+      (The first half holds since Milestone 11; `--module-classpath` since #202.)
 - [x] Resolution tests split into a hermetic default suite and a real-tool suite. **Deviation:**
       not a tagged suite in its own job. `BuildToolIntegrationTest` runs real Maven in the default
       suite, online, since every CI job already has Maven and network; its Gradle case runs where

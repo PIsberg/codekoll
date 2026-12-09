@@ -186,6 +186,74 @@ class WorkspaceCliTest {
     assertTrue(out.contains("repo root:"), out);
   }
 
+  /** Exit code and report text, for the runs that are expected to fail with a usage error. */
+  private record Outcome(int code, String output) {}
+
+  private Outcome outcomeOf(String... args) throws IOException {
+    Path file = work.resolve("out-" + args.length + "-" + System.nanoTime() + ".txt");
+    String[] all = new String[args.length + 2];
+    System.arraycopy(args, 0, all, 0, args.length);
+    all[args.length] = "--output";
+    all[args.length + 1] = file.toString();
+    int code = new CommandLine(new Main()).execute(all);
+    return new Outcome(code, Files.exists(file) ? Files.readString(file) : "");
+  }
+
+  private static String unitLine(String out, String unit) {
+    return out.lines().filter(line -> line.strip().startsWith(unit + " ")).findFirst().orElse("");
+  }
+
+  @Test
+  void moduleClasspathAppliesToTheNamedUnitOnly() throws IOException {
+    Path repo = REPOS.resolve("maven-multimodule").toAbsolutePath().normalize();
+    Path lib = Files.createDirectories(work.resolve("lib"));
+
+    String out = outputOf("--print-workspace", "--resolve", "none",
+        "--module-classpath", "core=" + lib, "--repo", repo.toString(), repo.toString());
+
+    assertTrue(unitLine(out, "core").contains("1 classpath entry"), out);
+    assertTrue(unitLine(out, "web").contains("0 classpath entries"), out);
+  }
+
+  @Test
+  void moduleClasspathIsRepeatableAndComesAfterTheSharedClasspath() throws IOException {
+    Path repo = REPOS.resolve("maven-multimodule").toAbsolutePath().normalize();
+    Path a = Files.createDirectories(work.resolve("a"));
+    Path b = Files.createDirectories(work.resolve("b"));
+    Path shared = Files.createDirectories(work.resolve("shared"));
+
+    String out = outputOf("--print-workspace", "--resolve", "none", "--classpath", shared.toString(),
+        "--module-classpath", "core=" + a, "--module-classpath", "core=" + b,
+        "--module-classpath", "web=" + a + java.io.File.pathSeparator + b,
+        "--repo", repo.toString(), repo.toString());
+
+    assertTrue(unitLine(out, "core").contains("3 classpath entries"), out);
+    assertTrue(unitLine(out, "web").contains("3 classpath entries"), out);
+  }
+
+  @Test
+  void anUnknownUnitIsAUsageErrorNamingTheUnits() throws IOException {
+    Path repo = REPOS.resolve("maven-multimodule").toAbsolutePath().normalize();
+
+    Outcome run = outcomeOf("--print-workspace", "--module-classpath", "nope=" + work,
+        "--repo", repo.toString(), repo.toString());
+
+    assertEquals(2, run.code(), run.output());
+    assertTrue(run.output().contains("--module-classpath: no unit named 'nope'"), run.output());
+    assertTrue(run.output().contains("core, web"), run.output());
+  }
+
+  @Test
+  void aModuleClasspathWithoutAUnitIsAUsageError() throws IOException {
+    Path repo = REPOS.resolve("maven-multimodule").toAbsolutePath().normalize();
+
+    Outcome run = outcomeOf("--print-workspace", "--module-classpath", work.toString(),
+        "--repo", repo.toString(), repo.toString());
+
+    assertEquals(2, run.code(), run.output());
+    assertTrue(run.output().contains("<unit>=<classpath>"), run.output());
+  }
+
   @Test
   void resolveNoneLeavesTheClasspathToTheCaller() throws IOException {
     Path repo = REPOS.resolve("maven-single").toAbsolutePath().normalize();

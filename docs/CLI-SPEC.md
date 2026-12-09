@@ -151,6 +151,11 @@ skipped as `uses a type that does not resolve: <name>` and counted in the footer
 `--classpath <cp>` (existing flag) is always *appended* to whatever a strategy produced, so the
 manual escape hatch composes instead of competing. A repeatable
 `--module-classpath <unitSelector>=<cp>` sets a classpath for one unit in a multi-module repo.
+**Implemented (#202):** the selector is the unit name `--print-workspace` prints (`.` for a
+single-module repo); the entries are appended to that unit after the strategy's and the build's
+entries and after `--classpath`. A value without `=` or naming no discovered unit is a usage
+error (exit 2) that lists the units, raised before any build runs. Command line only; there is
+no config key for it.
 
 ### 4.2 Build-tool invocation
 
@@ -186,8 +191,7 @@ Gradle runs as `gradle -q --no-daemon --offline --project-cache-dir <tmp> --init
 -Pcodekoll.out=<tmp> codekollClasspath`: no daemon left running after codekoll exits, and no
 `.gradle` directory written into the repository. The build's entries come first on a unit's
 classpath, followed by what discovery found and then `--classpath`. Every outcome is a line on
-stderr prefixed `workspace: resolve:`, also shown by `--print-workspace`. **Not implemented
-yet:** `--module-classpath` (#202).
+stderr prefixed `workspace: resolve:`, also shown by `--print-workspace`.
 
 **Classpath cache (#201), with these specifics.** One entry per build root rather than per unit,
 since one run resolves a whole build: `<cache>/classpath/<repo-hash>/<build-hash>.txt`, where
