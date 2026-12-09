@@ -60,6 +60,30 @@ class ReportersTest {
   }
 
   /** SPEC section 7: the rules array carries the metadata, and the pack as a tag. */
+  /** CLI-SPEC 7.3: the invocation records version, resolve mode, coverage, units and failures. */
+  @Test
+  void sarifRecordsTheInvocation() {
+    RunMetadata run = new RunMetadata("0.1.0", "build", 3, 9, 10, 90,
+        List.of("mvn -q dependency:build-classpath"), List.of("resolve: Maven in /r failed (exit 1)"));
+    String out = render(new SarifReporter(PathRenderer.absolute(), List.of(), run), List.of(SAMPLE));
+    assertTrue(out.contains("\"invocations\": [{"), out);
+    assertTrue(out.contains("\"executionSuccessful\": true"), out);
+    assertTrue(out.contains("\"codekollVersion\": \"0.1.0\""), out);
+    assertTrue(out.contains("\"resolveMode\": \"build\""), out);
+    assertTrue(out.contains("\"unitCount\": 3"), out);
+    assertTrue(out.contains("\"attribution\": {\"attributedFiles\": 9, \"discoveredFiles\": 10, "
+        + "\"percent\": 90}"), out);
+    assertTrue(out.contains("\"buildCommands\": [\"mvn -q dependency:build-classpath\"]"), out);
+    assertTrue(out.contains("\"toolExecutionNotifications\": [{\"level\": \"warning\", "
+        + "\"message\": {\"text\": \"resolve: Maven in /r failed (exit 1)\"}}]"), out);
+    assertTrue(out.contains("\"version\": \"0.1.0\""), "driver version: " + out);
+  }
+
+  @Test
+  void sarifWithoutRunMetadataHasNoInvocation() {
+    assertFalse(render(new SarifReporter(), List.of(SAMPLE)).contains("invocations"));
+  }
+
   @Test
   void sarifRuleDescriptorCarriesMetadataAndPackTag() {
     String out = render(new SarifReporter(PathRenderer.absolute(), List.of(new SampleRule())),

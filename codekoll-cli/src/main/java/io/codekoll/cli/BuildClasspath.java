@@ -72,6 +72,7 @@ final class BuildClasspath {
       """;
 
   private final ProcessRunner runner;
+  private final List<String> failures = new ArrayList<>();
 
   BuildClasspath(ProcessRunner runner) {
     this.runner = runner;
@@ -240,6 +241,11 @@ final class BuildClasspath {
    * Runs {@code plans} and merges what they resolved with {@code cached}, the classpaths already
    * taken from {@code cache}; a run that exits 0 is written to it.
    */
+  /** The resolution failures of the last {@link #apply}, as written to the diagnostics. */
+  List<String> failures() {
+    return List.copyOf(failures);
+  }
+
   Workspace apply(Workspace workspace, List<Plan> plans, Map<Path, List<Path>> cached,
       Duration timeout, ClasspathCache cache) {
     List<String> diagnostics = new ArrayList<>(workspace.diagnostics());
@@ -250,7 +256,7 @@ final class BuildClasspath {
         Plan plan = plans.get(i);
         Duration left = Duration.ofNanos(deadline - System.nanoTime());
         if (left.isNegative() || left.isZero()) {
-          diagnostics.add("resolve: no time left in the " + timeout.toSeconds()
+          fail(diagnostics, "resolve: no time left in the " + timeout.toSeconds()
               + " s budget for " + where(plan) + "; its units keep the discovered classpath");
           continue;
         }
@@ -269,13 +275,13 @@ final class BuildClasspath {
     try {
       ProcessRunner.Outcome outcome = runner.run(plan.command(), plan.directory(), timeout);
       if (outcome.timedOut()) {
-        diagnostics.add("resolve: " + where(plan) + " timed out after " + timeout.toSeconds()
+        fail(diagnostics, "resolve: " + where(plan) + " timed out after " + timeout.toSeconds()
             + " s; falling back to discover for its units");
         return;
       }
       Map<Path, List<Path>> found = read(plan);
       if (outcome.exitCode() != 0) {
-        diagnostics.add("resolve: " + where(plan) + " failed (exit " + outcome.exitCode()
+        fail(diagnostics, "resolve: " + where(plan) + " failed (exit " + outcome.exitCode()
             + (found.isEmpty() ? "); falling back to discover for its units"
                 : "); using the classpath of the modules it did resolve")
             + ". Last output: " + oneLine(outcome.output()));
@@ -284,9 +290,14 @@ final class BuildClasspath {
       }
       byModule.putAll(found);
     } catch (IOException e) {
-      diagnostics.add("resolve: could not run " + plan.executable() + " (" + e.getMessage()
+      fail(diagnostics, "resolve: could not run " + plan.executable() + " (" + e.getMessage()
           + "); falling back to discover for its units");
     }
+  }
+
+  private void fail(List<String> diagnostics, String message) {
+    diagnostics.add(message);
+    failures.add(message);
   }
 
   /** Short enough to read in a list of twenty builds; --verbose prints the full commands. */

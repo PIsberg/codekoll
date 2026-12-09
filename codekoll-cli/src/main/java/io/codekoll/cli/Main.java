@@ -12,6 +12,7 @@ import io.codekoll.report.ConsoleReporter;
 import io.codekoll.report.JsonReporter;
 import io.codekoll.report.PathRenderer;
 import io.codekoll.report.Reporter;
+import io.codekoll.report.RunMetadata;
 import io.codekoll.report.SarifReporter;
 import io.codekoll.workspace.ConfigException;
 import io.codekoll.workspace.ConfigLoader;
@@ -32,6 +33,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -96,6 +98,11 @@ public final class Main implements Callable<Integer> {
   @Option(names = "--resolve-timeout", paramLabel = "<dur>",
       description = "Bound on the whole build-tool resolution, e.g. 120s or 2m (default: 120s).")
   private @Nullable String resolveTimeout;
+
+  /** What the run was allowed to resolve with, and what resolving did, for the SARIF invocation. */
+  private String resolveModeName = "discover";
+  private final List<String> resolveCommands = new ArrayList<>();
+  private final List<String> resolveFailures = new ArrayList<>();
 
   @Option(names = "--no-cache",
       description = "Neither read nor write the build classpath cache.")
@@ -257,6 +264,7 @@ public final class Main implements Callable<Integer> {
       out.println(e.getMessage());
       return 2;
     }
+    resolveModeName = build ? "build" : resolveMode(settings).name().toLowerCase(Locale.ROOT);
     if (build) {
       workspace = resolveByBuild(workspace, buildTimeout);
     }
@@ -279,7 +287,7 @@ public final class Main implements Callable<Integer> {
     }
 
     AnalysisResult result = applyOverrides(analyze(workspace, rules), severityOverrides);
-    reporter(workspace, settings, rules).report(result.findings(), out);
+    reporter(workspace, settings, rules, result).report(result.findings(), out);
     reportDiagnostics(workspace, result);
     configDiagnostics.forEach(this::warn);
     settings.notes().forEach(this::warn);
@@ -408,11 +416,13 @@ public final class Main implements Callable<Integer> {
     } catch (IOException e) {
       diagnostics.add("resolve: could not prepare the build (" + e.getMessage()
           + "); falling back to discover");
+      resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
       return withDiagnostics(workspace, diagnostics);
     }
     if (plans.isEmpty()) {
       diagnostics.add("resolve: no Maven or Gradle build at " + workspace.repoRoot()
           + "; nothing to run, falling back to discover");
+      resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
       return withDiagnostics(workspace, diagnostics);
     }
     ClasspathCache cache = noCache ? ClasspathCache.none()
@@ -451,6 +461,7 @@ public final class Main implements Callable<Integer> {
       if (!confirmation.confirm(question.append("Run it? [y/N] ").toString())) {
         plans.forEach(BuildClasspath::discard);
         diagnostics.add("resolve: build declined at the prompt; falling back to discover");
+        resolveFailures.add(diagnostics.get(diagnostics.size() - 1));
         return withDiagnostics(workspace, diagnostics);
       }
       plans.forEach(p -> approvals.approve(p.directory(), p.executable()));
@@ -459,8 +470,12 @@ public final class Main implements Callable<Integer> {
       plans.forEach(p -> diagnostics.add("resolve: running " + p.commandLine() + " in "
           + p.directory()));
     }
-    return new BuildClasspath(processRunner).apply(withDiagnostics(workspace, diagnostics), plans,
-        cached, timeout, cache);
+    plans.forEach(p -> resolveCommands.add(p.commandLine()));
+    BuildClasspath classpath = new BuildClasspath(processRunner);
+    Workspace resolved = classpath.apply(withDiagnostics(workspace, diagnostics), plans, cached,
+        timeout, cache);
+    resolveFailures.addAll(classpath.failures());
+    return resolved;
   }
 
   /**
@@ -488,13 +503,27 @@ public final class Main implements Callable<Integer> {
         : workspace::relativize;
   }
 
-  private Reporter reporter(Workspace workspace, Settings settings, List<Rule> rules) {
+  private Reporter reporter(Workspace workspace, Settings settings, List<Rule> rules,
+      AnalysisResult result) {
     PathRenderer renderer = pathRenderer(workspace, settings);
     return switch (settings.string("report.format", format, "console")) {
       case "json" -> new JsonReporter(renderer);
-      case "sarif" -> new SarifReporter(renderer, rules);
+      case "sarif" -> new SarifReporter(renderer, rules, runMetadata(workspace, result));
       default -> new ConsoleReporter(renderer);
     };
+  }
+
+  /** What this run did, for the SARIF invocation (CLI-SPEC §7.3). */
+  private RunMetadata runMetadata(Workspace workspace, AnalysisResult result) {
+    Attribution attribution = result.attribution();
+    return new RunMetadata(version(), resolveModeName, workspace.units().size(),
+        attribution.attributed(), attribution.discovered(), attribution.coveragePercent(),
+        resolveCommands, resolveFailures);
+  }
+
+  private static String version() {
+    String v = Main.class.getPackage().getImplementationVersion();
+    return v == null ? "dev" : v;
   }
 
   /** Effective settings that {@code --print-config} exists to make visible. */
@@ -752,8 +781,7 @@ public final class Main implements Callable<Integer> {
   static final class Version implements CommandLine.IVersionProvider {
     @Override
     public String[] getVersion() {
-      String v = Main.class.getPackage().getImplementationVersion();
-      return new String[] {"codekoll " + (v == null ? "dev" : v)};
+      return new String[] {"codekoll " + version()};
     }
   }
 }

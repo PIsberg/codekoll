@@ -223,8 +223,8 @@ codekoll must not do it by surprise. Therefore:
 - The chosen mode, the commands run, and their outcome appear in `--verbose` output and in the
   JSON/SARIF run metadata (§7.3).
 
-**Implemented (#125)**, except the JSON/SARIF run metadata, which does not exist for any setting
-yet (§7.3). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
+**Implemented (#125)**; the SARIF run metadata since #203 (§7.3), the JSON `run` object not yet
+(§7.4). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
 stored as one SHA-256 (digests only, no path text) over the build directory's real path, the
 executable, and a fingerprint of every regular file in the repository outside `.git`. Narrower
 sets were each bypassable (a Gradle script applying a file from `build/`, an included build's
@@ -344,6 +344,16 @@ repo root, build system and unit count under `--verbose`, and the §6 attributio
   do not overwrite each other's code-scanning results.
 - `invocation` records: codekoll version, resolve mode, attribution coverage, unit count,
   `executionSuccessful`, and any resolution failures as `toolExecutionNotifications`.
+  **Implemented (#203)** as `runs[0].invocations[0]`: `executionSuccessful` (always true, since a
+  report is written only after the analysis finished; thresholds decide the exit code after it),
+  `toolExecutionNotifications` (one warning per resolution failure: a build that failed, timed
+  out, could not start or ran out of budget, a declined prompt, no build to run), and
+  `properties` with `codekollVersion`, `resolveMode` (what the run was allowed to do, so a build
+  that fell back to discovery still says `build`), `unitCount`, `attribution`
+  (`attributedFiles`, `discoveredFiles`, `percent`, rounded down as in the footer) and
+  `buildCommands` (the command lines run; a build served from the classpath cache ran nothing).
+  The driver also carries `version`. Not yet: the JSON `run` object of §7.4, which turns the
+  JSON output from an array into an object and so changes its shape for every consumer.
 - `partialFingerprints.codekollBaselineId/v1` = the baseline identity of §8, so GitHub can track
   a finding across line-number churn.
 - Rule metadata (`description`, `explanation`, `fix`) already flows from the `Rule` SPI; add

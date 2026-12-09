@@ -282,8 +282,8 @@ The milestone that decides whether type-aware rules actually work on someone els
       feature** — this is the one place in the workstream where a bug executes attacker-controlled
       code. **Done in #125, tests first** (`BuildResolutionCliTest`, 19 of 23 red before the
       implementation; the 4 green ones asserted that no process starts, which already held).
-      **Except** the output metadata: JSON and SARIF carry no run metadata for any setting yet
-      (§7.3); the mode, command and outcome are on stderr and in `--print-workspace`.
+      **Except** the JSON output metadata: SARIF carries the mode, commands and outcome in its
+      invocation since #203 (§7.3); JSON has no `run` object yet (§7.4).
 - [x] Classpath cache under the user cache dir; `--no-cache`, `--refresh-cache`. **Done in
       #201, tests first** (`BuildResolutionCliTest`: hit, miss on a touched pom, on a pom in a
       module named `target`, on a convention plugin, on a purged jar; refresh, bypass, no prompt
@@ -366,6 +366,7 @@ baselined finding and running `--update-baseline` shrinks the file.
       that runs the action against a fixture repo.
 - [ ] **SARIF completeness** (§7.3): `uriBaseId`/`originalUriBaseIds`, `automationDetails.id`,
       `invocation` metadata, `helpUri` per rule; validated against the SARIF 2.1.0 schema in CI.
+      (`invocation` done in #203; the rest open.)
 - [ ] **JSON format declared stable** with `schemaVersion`, `run` and `summary` objects (§7.4).
 - [ ] Secret redaction for `CK-HARDCODED-SECRET` snippets in machine-readable output (§14).
 - [ ] **Docs**: a new "Run codekoll on your repository" section in README.md (install, first run,

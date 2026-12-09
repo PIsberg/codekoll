@@ -415,6 +415,43 @@ class BuildResolutionCliTest {
     assertTrue(lines.get(0).matches("[0-9a-f]{64}"), lines.toString());
   }
 
+  // ------------------------------------------------- SARIF run metadata (#203)
+
+  @Test
+  void sarifRecordsTheResolveModeAndTheCommandsRun() throws IOException {
+    maven();
+
+    Run run = run("--resolve", "build", "--format", "sarif");
+
+    assertTrue(run.output().contains("\"resolveMode\": \"build\""), run.output());
+    assertTrue(run.output().contains("dependency:build-classpath"), run.output());
+    assertTrue(run.output().contains("\"unitCount\": 1"), run.output());
+  }
+
+  @Test
+  void sarifRecordsAFailedBuildAsANotification() throws IOException {
+    maven();
+    tool.exitCode = 1;
+
+    Run run = run("--resolve", "build", "--no-cache", "--format", "sarif");
+
+    assertTrue(run.output().contains("\"toolExecutionNotifications\": [{\"level\": \"warning\""),
+        run.output());
+    assertTrue(run.output().contains("failed (exit 1)"), run.output());
+    assertTrue(run.output().contains("\"resolveMode\": \"build\""), run.output());
+  }
+
+  @Test
+  void aDiscoverRunRecordsNoCommands() throws IOException {
+    maven();
+
+    Run run = run("--format", "sarif");
+
+    assertTrue(run.output().contains("\"resolveMode\": \"discover\""), run.output());
+    assertTrue(run.output().contains("\"buildCommands\": []"), run.output());
+    assertTrue(tool.commands.isEmpty(), tool.commands.toString());
+  }
+
   // ------------------------------------------------- the classpath cache (#201)
 
   @Test
