@@ -356,6 +356,12 @@ final class PqcSites {
       Family.EC, Family.EDDSA);
   /** Static methods of BuiltinDHFactories and BuiltinSignatures that pick one factory by wire name. */
   private static final List<String> SSHD_LOOKUPS = List.of("fromFactoryName", "resolveFactory");
+  /** SSHD key decoders by simple name, and the JCA generator their getKeyPairGenerator() requests. */
+  private static final Map<String, String> SSHD_DECODER_ALGORITHMS = Map.of(
+      "RSAPublicKeyDecoder", "RSA", "OpenSSHRSAPrivateKeyDecoder", "RSA",
+      "DSSPublicKeyEntryDecoder", "DSA", "OpenSSHDSSPrivateKeyEntryDecoder", "DSA",
+      "ECDSAPublicKeyEntryDecoder", "EC", "OpenSSHECDSAPrivateKeyEntryDecoder", "EC",
+      "GenericEd25519PublicKeyDecoder", "EdDSA", "GenericOpenSSHEd25519PrivateKeyEntryDecoder", "EdDSA");
   /** Lookups by the constant's Java name: {@code fromString} ignores case, {@code valueOf} does not. */
   private static final List<String> SSHD_NAME_LOOKUPS = List.of("fromString", "valueOf");
   private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
@@ -1863,6 +1869,10 @@ final class PqcSites {
   private static Optional<Request> matchSshdKeyGeneration(TreePath path, MethodInvocationTree call,
       ExpressionTree select, RuleContext ctx) {
     Name method = selectedName(select);
+    if (method.contentEquals("generateKeyPair") && call.getArguments().size() == 1
+        && select instanceof MemberSelectTree member) {
+      return sshdDecoderKeyPair(path, call, member, ctx);
+    }
     boolean keyType = method.contentEquals("generateKeyPair") && call.getArguments().size() == 2;
     if (!keyType && !(method.contentEquals("setAlgorithm") && call.getArguments().size() == 1)) {
       return Optional.empty();
@@ -2050,6 +2060,38 @@ final class PqcSites {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * {@code RSAPublicKeyDecoder.INSTANCE.generateKeyPair(2048)}: an SSHD key decoder generates a key pair
+   * with the generator its {@code getKeyPairGenerator()} names (2.20.1, javap -c), found from the
+   * receiver's static type up its superclasses. The security-key decoders throw instead, and a receiver
+   * typed as the KeyEntryResolver interface names no algorithm.
+   */
+  private static Optional<Request> sshdDecoderKeyPair(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
+    if (method == null || !(method.getEnclosingElement() instanceof TypeElement declaring)
+        || !declaring.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      return Optional.empty();
+    }
+    TypeMirror receiver = ctx.trees().getTypeMirror(
+        new TreePath(new TreePath(path, select), select.getExpression()));
+    @Nullable String algorithm = null;
+    for (TypeMirror type = receiver; algorithm == null && type instanceof DeclaredType declared;
+        type = ((TypeElement) declared.asElement()).getSuperclass()) {
+      TypeElement element = (TypeElement) declared.asElement();
+      if (element.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+        algorithm = SSHD_DECODER_ALGORITHMS.get(element.getSimpleName().toString());
+      }
+    }
+    if (algorithm == null) {
+      return Optional.empty();
+    }
+    String written = algorithm;
+    return PqcCatalog.classify(RequestType.KEY_PAIR_GENERATOR, algorithm)
+        .filter(found -> found instanceof Vulnerable vulnerable && SSHD_KEY_FAMILIES.contains(vulnerable.family()))
+        .map(found -> new Request(call, RequestType.SSH_SIGNATURE, List.of(new Named(written, found))));
   }
 
   /**

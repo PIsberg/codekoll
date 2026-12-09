@@ -291,6 +291,45 @@ class PqcSshdWireNameTest {
         """);
   }
 
+  /**
+   * A key decoder's {@code generateKeyPair(size)} (KeyEntryResolver's default, or the ECDSA override)
+   * initializes the generator its {@code getKeyPairGenerator()} names: RSA, DSA, EC or EdDSA by
+   * decoder class (2.20.1, javap -c). The security-key decoders throw instead.
+   */
+  @Test
+  void reportsKeysGeneratedThroughADecoder() {
+    assertTagged("org.apache.sshd.common.T6", """
+        package org.apache.sshd.common;
+        class T6 {
+          interface KeyEntryResolver {
+            default Object generateKeyPair(int size) { return null; }
+          }
+          static class RSAPublicKeyDecoder implements KeyEntryResolver {
+            static final RSAPublicKeyDecoder INSTANCE = new RSAPublicKeyDecoder();
+          }
+          static class GenericEd25519PublicKeyDecoder implements KeyEntryResolver {}
+          static final class Ed25519PublicKeyDecoder extends GenericEd25519PublicKeyDecoder {
+            static final Ed25519PublicKeyDecoder INSTANCE = new Ed25519PublicKeyDecoder();
+          }
+          static class ECDSAPublicKeyEntryDecoder implements KeyEntryResolver {
+            @Override
+            public Object generateKeyPair(int size) { return null; }
+          }
+          static class SkED25519PublicKeyEntryDecoder implements KeyEntryResolver {
+            @Override
+            public Object generateKeyPair(int size) { throw new UnsupportedOperationException(); }
+          }
+          void keys(KeyEntryResolver any, int size) {
+            RSAPublicKeyDecoder.INSTANCE.generateKeyPair(2048); // sig
+            Ed25519PublicKeyDecoder.INSTANCE.generateKeyPair(256); // sig
+            new ECDSAPublicKeyEntryDecoder().generateKeyPair(size); // sig
+            new SkED25519PublicKeyEntryDecoder().generateKeyPair(256);
+            any.generateKeyPair(size);
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {
