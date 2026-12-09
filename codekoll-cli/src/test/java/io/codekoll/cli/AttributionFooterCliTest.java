@@ -72,6 +72,7 @@ class AttributionFooterCliTest {
             "Unresolved, by files affected: org.missing.one (2 files), com.absent (1 file)"),
         run.stderr());
     assertTrue(run.stderr().contains("--classpath"), run.stderr());
+    assertTrue(run.stderr().contains("--resolve build"), run.stderr());
   }
 
   @Test

@@ -186,22 +186,6 @@ class WorkspaceCliTest {
     assertTrue(out.contains("repo root:"), out);
   }
 
-  /**
-   * {@code build} mode runs the target repository's build tool. Until the CLI-SPEC §4.3 trust
-   * gate exists, accepting the flag and quietly doing something else would be the exact failure
-   * that gate is for, so it is refused with a usage error.
-   */
-  @Test
-  void resolveBuildIsRefusedRatherThanSilentlyDowngraded() throws IOException {
-    Path file = work.resolve("refused.txt");
-
-    int code = new CommandLine(new Main()).execute("--resolve", "build", "--print-workspace",
-        "--output", file.toString(), work.toString());
-
-    assertEquals(2, code);
-    assertTrue(Files.readString(file).contains("not implemented yet"), Files.readString(file));
-  }
-
   @Test
   void resolveNoneLeavesTheClasspathToTheCaller() throws IOException {
     Path repo = REPOS.resolve("maven-single").toAbsolutePath().normalize();

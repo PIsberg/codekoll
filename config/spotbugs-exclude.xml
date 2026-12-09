@@ -45,4 +45,15 @@
     <Method name="versionFile"/>
     <Bug pattern="IMPROPER_UNICODE"/>
   </Match>
+
+  <!-- SystemProcessRunner.run() is where "resolve build" mode starts the repository's Maven or Gradle;
+       starting that process is the feature. The command is built by BuildClasspath.plan() from
+       constants, the wrapper or PATH executable and codekoll's own temp paths, never from text
+       the repository supplies, and Main.buildExecutionAllowed() (the CLI-SPEC §4.3 trust gate)
+       decides whether run() is reached at all. BuildResolutionCliTest pins the gate. -->
+  <Match>
+    <Class name="io.codekoll.cli.SystemProcessRunner"/>
+    <Method name="run"/>
+    <Bug pattern="COMMAND_INJECTION"/>
+  </Match>
 </FindBugsFilter>

@@ -62,7 +62,8 @@
              disk, which replaces the fat-jar fallback and leaves jspecify unresolvable: 55 of
              codekoll's own files stopped type-checking, so type-aware rules stopped running on
              them. A gate that goes quiet is worse than no gate (CLI-PLAN standing agreement 2).
-             The path resolution needs is - -resolve build, which lands in Milestone 13. -->
+             - -resolve build (#125) would also resolve it, at the price of a nested Maven run on
+             every verify; the fat-jar fallback costs nothing, so the gate keeps - -resolve none. -->
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
         <version>3.8.0</version>

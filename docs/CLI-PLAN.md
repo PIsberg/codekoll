@@ -194,9 +194,9 @@ User-visible surface:
 - [x] `--repo`, `--print-workspace`, `--no-tests`, `--no-gitignore`, `--include`, `--exclude`,
       `--absolute-paths` on the CLI; positional path defaults to the working directory.
       Also `--verbose` (workspace header plus every diagnostic) and `--resolve discover|none`,
-      which Milestone 13 extends to `build`/`auto` — those two values parse today and are
-      **refused**, because accepting them and quietly resolving something else is precisely what
-      the §4.3 trust gate exists to prevent.
+      which Milestone 13 extends to `build`/`auto` — those two values were **refused** until
+      the §4.3 trust gate existed, because accepting them and quietly resolving something else is
+      precisely what that gate exists to prevent. Milestone 13 has since implemented both (#125).
 - [x] Fixture repositories (§13) for `maven-single`, `maven-multimodule`, `gradle-groovy`,
       `gradle-kts-multiproject`, `plain-sources`, `no-build-file`, `broken-pom`, each committed
       under `codekoll-cli/src/test/resources/repos/` with an `expected-workspace.json` asserted
@@ -240,7 +240,7 @@ into codekoll's JVM and lands as its own change, so it can be reviewed on its ow
 - [x] Full schema: `[rules]` (incl. `enable-only`), `[severity]`, `[suppress]`, `[sources]`,
       `[compile]`, `[resolve]`, `[report]`. Unknown keys are errors and suggest the nearest real
       key; unknown rule ids and pack names are errors wherever they appear, `[severity]` included.
-      Keys the schema defines but no milestone implements yet (`report.baseline`, `resolve.timeout`, `rules.rule-path`) parse and print a note naming the
+      Keys the schema defines but no milestone implements yet (`report.baseline`, `rules.rule-path`; `resolve.timeout` until #125) parse and print a note naming the
       milestone they arrive in, rather than being accepted in silence.
 - [x] Severity overrides applied to `Finding.severity()` before reporting **and** before exit-code
       computation — an override that changed only the printed word would be obeyed where it shows
@@ -273,24 +273,35 @@ The milestone that decides whether type-aware rules actually work on someone els
 - [ ] Wire resolved classpaths into per-unit analysis (depends on Milestone 14's engine change if
       that lands first; otherwise a single merged classpath is an acceptable interim for
       single-module repos and **must be called out as interim in the PR**).
-- [ ] **`build` strategy** (§4.2): Maven `dependency:build-classpath` per reactor, Gradle via a
+- [x] **`build` strategy** (§4.2): Maven `dependency:build-classpath` per reactor, Gradle via a
       codekoll-authored init script, wrapper scripts preferred, offline by default, bounded by
       `--resolve-timeout`, failure always degrading to `discover` and never fatal.
-- [ ] **Trust gate** (§4.3) implemented exactly as specified: user-config/CLI opt-in only, target
+- [x] **Trust gate** (§4.3) implemented exactly as specified: user-config/CLI opt-in only, target
       repo cannot self-enable, interactive confirmation showing the literal command line,
       `--yes`/non-TTY bypass, mode recorded in output metadata. **Write these tests before the
       feature** — this is the one place in the workstream where a bug executes attacker-controlled
-      code.
+      code. **Done in #125, tests first** (`BuildResolutionCliTest`, 19 of 23 red before the
+      implementation; the 4 green ones asserted that no process starts, which already held).
+      **Except** the output metadata: JSON and SARIF carry no run metadata for any setting yet
+      (§7.3); the mode, command and outcome are on stderr and in `--print-workspace`.
 - [ ] Classpath cache keyed by build-file mtime+size under the user cache dir; `--no-cache`,
       `--refresh-cache`.
 - [ ] `--classpath` appends rather than replaces; `--module-classpath <unit>=<cp>` per unit.
-- [ ] Resolution tests split into a hermetic default suite and a tagged `build`-mode suite running
-      in a CI job that provisions Maven and Gradle.
+      (The first half holds since Milestone 11; `--module-classpath` is not implemented.)
+- [x] Resolution tests split into a hermetic default suite and a real-tool suite. **Deviation:**
+      not a tagged suite in its own job. `BuildToolIntegrationTest` runs real Maven in the default
+      suite, online, since every CI job already has Maven and network; its Gradle case runs where
+      `gradle` is on the PATH and reports as skipped by condition elsewhere.
 
 **Exit criterion:** on the standing corpus, attribution coverage in `discover` mode is measured and
 recorded, and `--resolve build` raises it to ≥ 95 % on all three repos; the trust gate is proven by
 a test asserting that a target-repo config setting `resolve.mode = "build"` does **not** cause a
 subprocess to run.
+**Partly met (#125).** The trust-gate half is
+`BuildResolutionCliTest.aRepositoryConfigAskingForBuildModeStartsNoProcess`. Coverage: vibetags
+went from 35 % (579 of 891 files not type-checked, `discover`) to 99 % (1 of 891) with
+`--resolve build`, 86 s, offline, on 2026-12-09. The other two corpus repositories are not
+re-measured yet.
 
 ## Milestone 14 — Multi-unit analysis, batching, degraded-mode honesty (3–4 days)
 

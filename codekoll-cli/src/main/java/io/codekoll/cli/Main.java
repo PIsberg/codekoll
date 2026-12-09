@@ -25,12 +25,14 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
@@ -77,9 +79,26 @@ public final class Main implements Callable<Integer> {
   private @Nullable String classpath;
 
   @Option(names = "--resolve", paramLabel = "<mode>",
-      description = "Classpath strategy: discover, none (default: discover). "
-          + "build and auto arrive with the trust gate.")
+      description = "Classpath strategy: discover, build, auto, none (default: discover). "
+          + "build runs the repository's own Maven or Gradle, which executes its code.")
   private @Nullable String resolve;
+
+  @Option(names = "--allow-build-execution",
+      description = "Permit running the repository's build tool to resolve its classpath "
+          + "(enables --resolve build, and build for --resolve auto).")
+  private boolean allowBuildExecution;
+
+  @Option(names = "--resolve-online",
+      description = "Let the build tool reach the network (default: offline).")
+  private boolean resolveOnline;
+
+  @Option(names = "--resolve-timeout", paramLabel = "<dur>",
+      description = "Bound on the whole build-tool resolution, e.g. 120s or 2m (default: 120s).")
+  private @Nullable String resolveTimeout;
+
+  @Option(names = "--yes",
+      description = "Run the build tool without asking first, even in an interactive terminal.")
+  private boolean yes;
 
   @Option(names = "--release", paramLabel = "<n>",
       description = "Override the detected language level for all units.")
@@ -145,6 +164,22 @@ public final class Main implements Callable<Integer> {
   @Spec
   private CommandSpec spec;
 
+  private final ProcessRunner processRunner;
+  private final Confirmation confirmation;
+  private final @Nullable Path cacheDir;
+
+  /** The real thing: processes, the console, and the user's cache directory. */
+  public Main() {
+    this(new SystemProcessRunner(), new ConsoleConfirmation(), userCacheDir());
+  }
+
+  /** Tests swap the build tool and the terminal; nothing else differs. */
+  Main(ProcessRunner processRunner, Confirmation confirmation, @Nullable Path cacheDir) {
+    this.processRunner = processRunner;
+    this.confirmation = confirmation;
+    this.cacheDir = cacheDir;
+  }
+
   // The CLI is the one component allowed to write to stdout/stderr (ArchUnit-enforced);
   // this startup error precedes the output writer's creation.
   @Override
@@ -200,13 +235,21 @@ public final class Main implements Callable<Integer> {
     Workspace workspace;
     List<Rule> rules;
     Map<String, Severity> severityOverrides;
+    boolean build;
+    Duration buildTimeout;
     try {
+      build = buildExecutionAllowed(settings);
+      buildTimeout = BuildClasspath.parseTimeout(
+          settings.string("resolve.timeout", resolveTimeout, "120s"));
       workspace = new WorkspaceDiscovery(options(settings)).discover(paths);
       rules = settings.select(allRules, ruleIds, packs);
       severityOverrides = settings.severityOverrides(allRules);
     } catch (ConfigException | IllegalArgumentException e) {
       out.println(e.getMessage());
       return 2;
+    }
+    if (build) {
+      workspace = resolveByBuild(workspace, buildTimeout);
     }
 
     if (printWorkspace) {
@@ -266,6 +309,19 @@ public final class Main implements Callable<Integer> {
    * this is the only configuration codekoll reads from outside the repository, and it is also the
    * only place allowed to enable build execution (CLI-SPEC §4.3).
    */
+  /**
+   * Codekoll's directory under the user cache ({@code $XDG_CACHE_HOME/codekoll}, else
+   * {@code ~/.cache/codekoll}), where build approvals are remembered (CLI-SPEC §4.2, §4.3).
+   */
+  private static @Nullable Path userCacheDir() {
+    String xdg = System.getenv("XDG_CACHE_HOME");
+    if (xdg != null && !xdg.isBlank()) {
+      return Path.of(xdg, "codekoll");
+    }
+    String home = System.getProperty("user.home");
+    return home == null || home.isBlank() ? null : Path.of(home, ".cache", "codekoll");
+  }
+
   private static @Nullable Path userConfigDir() {
     String xdg = System.getenv("XDG_CONFIG_HOME");
     if (xdg != null && !xdg.isBlank()) {
@@ -295,20 +351,90 @@ public final class Main implements Callable<Integer> {
   }
 
   /**
-   * {@code build} and {@code auto} parse but are refused: both invoke the target repository's own
-   * build tool, which is gated on the trust rules of CLI-SPEC §4.3 and does not exist yet.
-   * Accepting them silently as {@code discover} would be the quiet failure that gate exists to
-   * prevent.
+   * The mode discovery runs in. Discovery is hermetic whatever was asked for: {@code build} and
+   * {@code auto} discover first, and {@link #resolveByBuild} lays the build's classpath over the
+   * result, so a build that fails leaves exactly the {@code discover} answer.
    */
   private ResolveMode resolveMode(Settings settings) {
-    String requested = settings.string("resolve.mode", resolve, "discover");
-    ResolveMode mode = ResolveMode.parse(requested);
-    if (mode == ResolveMode.BUILD || mode == ResolveMode.AUTO) {
-      throw new IllegalArgumentException(
-          "resolve mode '" + requested + "' is not implemented yet; use discover or none, or pass "
-              + "--classpath explicitly");
+    return requestedMode(settings) == ResolveMode.NONE ? ResolveMode.NONE : ResolveMode.DISCOVER;
+  }
+
+  private @Nullable ResolveMode requestedMode(Settings settings) {
+    String requested = settings.string("resolve.mode", resolve, "");
+    return requested.isEmpty() ? null : ResolveMode.parse(requested);
+  }
+
+  /**
+   * The CLI-SPEC §4.3 trust gate: whether this run may execute the repository's build tool.
+   *
+   * <p>Only the person running codekoll can say yes: {@code --resolve build},
+   * {@code --allow-build-execution}, or {@code resolve.mode} in their own config or a
+   * {@code --config} file they named. The repository's {@code codekoll.toml} cannot, because
+   * {@link ConfigLoader} rejects {@code build} and {@code auto} there before this is reached. An
+   * explicit {@code discover} or {@code none} wins over {@code --allow-build-execution}, and
+   * {@code auto} builds only with it.
+   */
+  private boolean buildExecutionAllowed(Settings settings) {
+    ResolveMode mode = requestedMode(settings);
+    if (mode == null) {
+      return allowBuildExecution;
     }
-    return mode;
+    return switch (mode) {
+      case BUILD -> true;
+      case AUTO -> allowBuildExecution;
+      case DISCOVER, NONE -> false;
+    };
+  }
+
+  /**
+   * Runs the build tool for the classpath, after asking the first time in a terminal. Every way
+   * this does not happen (no build file, a no at the prompt, a failed build) is a diagnostic and
+   * leaves the discovered classpath, never an error.
+   */
+  private Workspace resolveByBuild(Workspace workspace, Duration timeout) {
+    List<String> diagnostics = new ArrayList<>(workspace.diagnostics());
+    List<BuildClasspath.Plan> plans;
+    try {
+      plans = BuildClasspath.plan(workspace, resolveOnline);
+    } catch (IOException e) {
+      diagnostics.add("resolve: could not prepare the build (" + e.getMessage()
+          + "); falling back to discover");
+      return withDiagnostics(workspace, diagnostics);
+    }
+    if (plans.isEmpty()) {
+      diagnostics.add("resolve: no Maven or Gradle build at " + workspace.repoRoot()
+          + "; nothing to run, falling back to discover");
+      return withDiagnostics(workspace, diagnostics);
+    }
+    BuildApprovals approvals = new BuildApprovals(cacheDir);
+    boolean allApproved = plans.stream()
+        .allMatch(p -> approvals.approved(p.directory(), p.executable()));
+    if (!yes && confirmation.interactive() && !allApproved) {
+      StringBuilder question = new StringBuilder(256)
+          .append("codekoll is about to run the build tool of ").append(workspace.repoRoot())
+          .append(", which executes code from that repository:").append(System.lineSeparator());
+      for (BuildClasspath.Plan plan : plans) {
+        question.append("  in ").append(plan.directory()).append(": ")
+            .append(plan.commandLine()).append(System.lineSeparator());
+      }
+      if (!confirmation.confirm(question.append("Run it? [y/N] ").toString())) {
+        plans.forEach(BuildClasspath::discard);
+        diagnostics.add("resolve: build declined at the prompt; falling back to discover");
+        return withDiagnostics(workspace, diagnostics);
+      }
+      plans.forEach(p -> approvals.approve(p.directory(), p.executable()));
+    }
+    if (verbose) {
+      plans.forEach(p -> diagnostics.add("resolve: running " + p.commandLine() + " in "
+          + p.directory()));
+    }
+    return new BuildClasspath(processRunner).apply(withDiagnostics(workspace, diagnostics), plans,
+        timeout);
+  }
+
+  private static Workspace withDiagnostics(Workspace workspace, List<String> diagnostics) {
+    return new Workspace(workspace.repoRoot(), workspace.buildSystem(), workspace.units(),
+        workspace.sourcePath(), diagnostics);
   }
 
   private PathRenderer pathRenderer(Workspace workspace, Settings settings) {
