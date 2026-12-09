@@ -183,6 +183,37 @@ class PqcOpenPgpConverterTest {
         """);
   }
 
+  /**
+   * A literal id held one step away: an effectively final local initialised with a literal, or a
+   * constant of the project's own ({@code static final int}), in the algorithm position.
+   */
+  @Test
+  void readsLiteralIdsThroughALocalOrAProjectConstant() {
+    assertTagged("org.bouncycastle.openpgp.operator.jcajce.T5", """
+        package org.bouncycastle.openpgp.operator.jcajce;
+        import java.security.KeyPair;
+        import java.util.Date;
+        class T5 {
+          static final int SIGNING = 19;
+          static final int VERSION = 4;
+          static int mutable = 18;
+          static class JcaPGPKeyPair {
+            JcaPGPKeyPair(int algorithm, KeyPair pair, Date date) {}
+            JcaPGPKeyPair(int version, int algorithm, KeyPair pair, Date date) {}
+          }
+          void pairs(KeyPair pair, Date date) {
+            int exchange = 18;
+            new JcaPGPKeyPair(exchange, pair, date); // kex
+            new JcaPGPKeyPair(VERSION, SIGNING, pair, date); // sig
+            int changed = 18;
+            changed = 35;
+            new JcaPGPKeyPair(changed, pair, date);
+            new JcaPGPKeyPair(mutable, pair, date);
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {

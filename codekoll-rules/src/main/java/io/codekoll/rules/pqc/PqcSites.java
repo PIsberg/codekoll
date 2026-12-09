@@ -1538,9 +1538,10 @@ final class PqcSites {
   }
 
   /**
-   * The tag name of an integer literal in the algorithm position: the first argument of a signer
-   * builder ({@code (keyAlgorithm, hashAlgorithm)}), otherwise the last of the leading int arguments,
-   * since the key pair constructors and converters take an optional key version first (1.87, javap).
+   * The tag name of an integer constant (see {@link #intConstant}) in the algorithm position: the first
+   * argument of a signer builder ({@code (keyAlgorithm, hashAlgorithm)}), otherwise the last of the leading
+   * int arguments, since the key pair constructors and converters take an optional key version first (1.87,
+   * javap).
    */
   private static @Nullable String pgpLiteralId(TreePath path, List<? extends ExpressionTree> arguments,
       boolean signer, RuleContext ctx) {
@@ -1551,9 +1552,33 @@ final class PqcSites {
       }
       position = i;
     }
-    return position >= 0 && arguments.get(position) instanceof LiteralTree literal
+    @Nullable Integer value = position < 0
+        ? null
+        : intConstant(new TreePath(path, arguments.get(position)), ctx);
+    return value == null ? null : PGP_ALGORITHM_IDS.get(value);
+  }
+
+  /**
+   * An int the expression always holds: a literal, a compile-time constant variable (a project's
+   * {@code static final int}, a {@code final} local), or an effectively final local initialised with
+   * a literal. Null for anything read at run time.
+   */
+  private static @Nullable Integer intConstant(TreePath expression, RuleContext ctx) {
+    if (expression.getLeaf() instanceof LiteralTree literal) {
+      return literal.getValue() instanceof Integer value ? value : null;
+    }
+    if (!(ctx.trees().getElement(expression) instanceof VariableElement variable)) {
+      return null;
+    }
+    if (variable.getConstantValue() instanceof Integer value) {
+      return value;
+    }
+    @Nullable TreePath initializer = variable.getKind() == ElementKind.LOCAL_VARIABLE
+        ? effectivelyFinalInitializer(expression, variable, ctx)
+        : null;
+    return initializer != null && initializer.getLeaf() instanceof LiteralTree literal
             && literal.getValue() instanceof Integer value
-        ? PGP_ALGORITHM_IDS.get(value)
+        ? value
         : null;
   }
 

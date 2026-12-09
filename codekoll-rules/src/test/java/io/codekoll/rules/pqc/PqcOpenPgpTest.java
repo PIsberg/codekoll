@@ -139,11 +139,12 @@ class PqcOpenPgpTest {
         source.replace("// km", "// :: CK-PQC-KEY-MATERIAL").replace(" // kx", ""));
     RuleTestHarness.assertFixture(new PqcKeyExchangeRule(), "org.bouncycastle.openpgp.operator.jcajce.T2",
         source.replace(" // km", "").replace("// kx", "// :: CK-PQC-KEY-EXCHANGE"));
-    // An id from an interface that is not PublicKeyAlgorithmTags is no algorithm id.
+    // A name from an interface that is not PublicKeyAlgorithmTags is no algorithm id: its value is
+    // what reaches Bouncy Castle (a constant 18 there would be ECDH), and 99 is none.
     RuleTestHarness.assertFixture(new PqcKeyExchangeRule(), "org.bouncycastle.openpgp.operator.jcajce.T3", """
         package org.bouncycastle.openpgp.operator.jcajce;
         class T3 {
-          interface OtherTags { int ECDH = 18; }
+          interface OtherTags { int ECDH = 99; }
           static class JcaPGPKeyPair { JcaPGPKeyPair(int algorithm, Object pair, Object date) {} }
           void m() {
             new JcaPGPKeyPair(OtherTags.ECDH, null, null);
