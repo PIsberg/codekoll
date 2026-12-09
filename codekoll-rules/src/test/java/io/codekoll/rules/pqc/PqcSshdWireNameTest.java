@@ -240,6 +240,57 @@ class PqcSshdWireNameTest {
         """);
   }
 
+  /**
+   * The same methods called bare: statically imported, or inherited by a provider subclass
+   * ({@code setAlgorithm("RSA")} in a constructor). javac resolves the bare name to the same method.
+   */
+  @Test
+  void reportsBareCallsOfTheSameMethods() {
+    assertTagged("org.apache.sshd.common.T5", """
+        package org.apache.sshd.common;
+        import static org.apache.sshd.common.T5.BuiltinDHFactories.parseDHFactoriesList;
+        import static org.apache.sshd.common.T5.BuiltinSignatures.fromFactoryName;
+        import static org.apache.sshd.common.T5.BuiltinSignatures.parseSignatureList;
+        import static org.apache.sshd.common.T5.KeyUtils.generateKeyPair;
+        class T5 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static BuiltinSignatures fromFactoryName(String name) { return null; }
+          }
+          static final class KeyUtils {
+            static Object generateKeyPair(String type, int size) { return null; }
+          }
+          abstract static class AbstractGeneratorHostKeyProvider {
+            void setAlgorithm(String algorithm) {}
+          }
+          static class HostKeys extends AbstractGeneratorHostKeyProvider {
+            HostKeys() {
+              setAlgorithm("RSA"); // sig
+            }
+          }
+          static class Unrelated {
+            void setAlgorithm(String algorithm) {}
+            void use() {
+              setAlgorithm("RSA");
+            }
+          }
+          void signatures() {
+            parseSignatureList("ssh-ed25519,rsa-sha2-512"); // sig
+            fromFactoryName("ssh-rsa"); // sig
+            generateKeyPair("ssh-rsa", 3072); // sig
+          }
+          void kex() {
+            parseDHFactoriesList("curve25519-sha256"); // kex
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {

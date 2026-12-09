@@ -788,20 +788,25 @@ final class PqcSites {
       if (library.isEmpty()) {
         library = matchJschKeyType(path, call, factory, ctx);
       }
-      if (library.isEmpty()) {
-        library = matchSshdKexList(path, call, factory, ctx);
-      }
-      if (library.isEmpty()) {
-        library = matchSshdSignatureList(path, call, factory, ctx);
-      }
-      if (library.isEmpty()) {
-        library = matchSshdLookup(path, call, factory, ctx);
-      }
-      if (library.isEmpty()) {
-        library = matchSshdKeyGeneration(path, call, factory, ctx);
-      }
       if (library.isPresent()) {
         return library;
+      }
+    }
+    // SSHD's methods qualified or bare: statically imported, or inherited by a provider subclass.
+    ExpressionTree methodSelect = call.getMethodSelect();
+    if (methodSelect instanceof MemberSelectTree || methodSelect instanceof IdentifierTree) {
+      Optional<Request> sshd = matchSshdKexList(path, call, methodSelect, ctx);
+      if (sshd.isEmpty()) {
+        sshd = matchSshdSignatureList(path, call, methodSelect, ctx);
+      }
+      if (sshd.isEmpty()) {
+        sshd = matchSshdLookup(path, call, methodSelect, ctx);
+      }
+      if (sshd.isEmpty()) {
+        sshd = matchSshdKeyGeneration(path, call, methodSelect, ctx);
+      }
+      if (sshd.isPresent()) {
+        return sshd;
       }
     }
     if (!(call.getMethodSelect() instanceof MemberSelectTree select) || call.getArguments().isEmpty()
@@ -1660,8 +1665,8 @@ final class PqcSites {
    * name may be an extension the project registered, so it leaves the list alone.
    */
   private static Optional<Request> matchSshdKexList(TreePath path, MethodInvocationTree call,
-      MemberSelectTree select, RuleContext ctx) {
-    Name method = select.getIdentifier();
+      ExpressionTree select, RuleContext ctx) {
+    Name method = selectedName(select);
     List<? extends ExpressionTree> arguments = call.getArguments();
     String owner;
     List<String> entries = new ArrayList<>();
@@ -1754,8 +1759,8 @@ final class PqcSites {
    * be an extension the project registered, so it leaves the list alone.
    */
   private static Optional<Request> matchSshdSignatureList(TreePath path, MethodInvocationTree call,
-      MemberSelectTree select, RuleContext ctx) {
-    Name method = select.getIdentifier();
+      ExpressionTree select, RuleContext ctx) {
+    Name method = selectedName(select);
     List<? extends ExpressionTree> arguments = call.getArguments();
     String owner;
     List<String> entries = new ArrayList<>();
@@ -1822,9 +1827,9 @@ final class PqcSites {
    * nothing, and an unknown name may be an extension the project registered.
    */
   private static Optional<Request> matchSshdLookup(TreePath path, MethodInvocationTree call,
-      MemberSelectTree select, RuleContext ctx) {
-    boolean byJavaName = isOneOf(select.getIdentifier(), SSHD_NAME_LOOKUPS);
-    if (!byJavaName && !isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || call.getArguments().size() != 1
+      ExpressionTree select, RuleContext ctx) {
+    boolean byJavaName = isOneOf(selectedName(select), SSHD_NAME_LOOKUPS);
+    if (!byJavaName && !isOneOf(selectedName(select), SSHD_LOOKUPS) || call.getArguments().size() != 1
         || readsConstant(path)) {
       return Optional.empty();
     }
@@ -1856,8 +1861,8 @@ final class PqcSites {
    * signature. A provider left at its default algorithm (EC) chooses nothing in code.
    */
   private static Optional<Request> matchSshdKeyGeneration(TreePath path, MethodInvocationTree call,
-      MemberSelectTree select, RuleContext ctx) {
-    Name method = select.getIdentifier();
+      ExpressionTree select, RuleContext ctx) {
+    Name method = selectedName(select);
     boolean keyType = method.contentEquals("generateKeyPair") && call.getArguments().size() == 2;
     if (!keyType && !(method.contentEquals("setAlgorithm") && call.getArguments().size() == 1)) {
       return Optional.empty();
@@ -1993,7 +1998,7 @@ final class PqcSites {
   }
 
   /** Whether the method at {@code select} is declared by SSHD's type {@code owner}. */
-  private static boolean isSshdMethod(TreePath path, MemberSelectTree select, String owner, RuleContext ctx) {
+  private static boolean isSshdMethod(TreePath path, ExpressionTree select, String owner, RuleContext ctx) {
     @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
     return element != null && element.getEnclosingElement() instanceof TypeElement type
         && type.getSimpleName().contentEquals(owner)
@@ -2024,7 +2029,7 @@ final class PqcSites {
    * here ({@code fromString("ssh-rsa")} returns null), so the name is looked up among the enum's own
    * constants before it is classified.
    */
-  private static Optional<Request> sshdConstantByJavaName(TreePath path, MemberSelectTree select, String name,
+  private static Optional<Request> sshdConstantByJavaName(TreePath path, ExpressionTree select, String name,
       RuleContext ctx) {
     @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
     if (method == null || !(method.getEnclosingElement() instanceof TypeElement owner)
@@ -2032,7 +2037,7 @@ final class PqcSites {
         || !owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
       return Optional.empty();
     }
-    boolean ignoreCase = select.getIdentifier().contentEquals("fromString");
+    boolean ignoreCase = selectedName(select).contentEquals("fromString");
     String wanted = ignoreCase ? PqcCatalog.folded(name) : name;
     RequestType type = owner.getSimpleName().contentEquals(SSHD_KEX_OWNER)
         ? RequestType.SSH_KEX : RequestType.SSH_SIGNATURE;
@@ -2047,10 +2052,19 @@ final class PqcSites {
     return Optional.empty();
   }
 
+  /**
+   * The method name of a call's select, qualified ({@code a.b}) or bare ({@code b}): javac gives a
+   * method invocation no other kind of select.
+   */
+  private static Name selectedName(ExpressionTree select) {
+    return select instanceof MemberSelectTree member ? member.getIdentifier() : ((IdentifierTree) select).getName();
+  }
+
   /** Whether {@code tree} picks one SSHD factory by name ({@code fromFactoryName}, {@code valueOf}, ...). */
   private static boolean isSshdLookup(Tree tree) {
-    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && (isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || isOneOf(select.getIdentifier(), SSHD_NAME_LOOKUPS));
+    return tree instanceof MethodInvocationTree call
+        && (isOneOf(selectedName(call.getMethodSelect()), SSHD_LOOKUPS)
+            || isOneOf(selectedName(call.getMethodSelect()), SSHD_NAME_LOOKUPS));
   }
 
   /**
@@ -2060,9 +2074,9 @@ final class PqcSites {
    * from setConfig, put and setProperty.
    */
   static boolean isSshdKexList(Tree tree) {
-    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && (select.getIdentifier().contentEquals(SSHD_PARSE_LIST)
-            || select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX));
+    return tree instanceof MethodInvocationTree call
+        && (selectedName(call.getMethodSelect()).contentEquals(SSHD_PARSE_LIST)
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX));
   }
 
   /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */
