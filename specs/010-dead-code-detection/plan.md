@@ -119,6 +119,17 @@ field assigned somewhere is "written but never read". Exempt, each with a negati
 6. A method with the name of an annotated method of the same type (JUnit's `@MethodSource` with no
    value names the factory after the test).
 7. A field backing a record component (`TypeElement.getRecordComponents()`).
+8. A `native` method (#105): its caller is native code.
+9. `@SuppressWarnings("unused")` on the member or any enclosing type (#104).
+10. A non-static, non-transient field of a `Serializable` type (#103): default serialization
+    reads it.
+11. A non-static field of a type that the unit passes to a reflective mapper method (#103):
+    `fromJson`, `toJson`, `toJsonTree`, `readValue`, `readValues`, `writeValue`,
+    `writeValueAsString`, `writeValueAsBytes`, `convertValue`, `treeToValue`,
+    `valueToTree`, `readerFor`, `writerFor`, `adapter` (Gson, Jackson, JSON-B, Moshi). The
+    type is the argument's static type, a class literal, or a type argument written in the
+    argument (`new TypeToken<List<Dto>>() {}`). Matched by method name, so the mapper need not be
+    on the classpath. A DTO mapped only from another file stays reported: the rule sees one unit.
 
 ### Wiring and existing behaviour
 
