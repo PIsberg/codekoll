@@ -6,17 +6,17 @@ import io.codekoll.api.RuleId;
 import io.codekoll.api.RulePack;
 import io.codekoll.api.Severity;
 import io.codekoll.rules.support.AbstractRule;
+import io.codekoll.rules.support.IntentionallyUnused;
 import io.codekoll.rules.support.RuleContext;
-import java.util.Set;
 
 /**
  * CK-EMPTY-CATCH: a catch block with zero statements swallows the exception silently.
- * Exemption: exception variable named {@code ignored}/{@code ignore}/{@code expected}.
+ * Exemption: an exception variable named as unused on purpose ({@link IntentionallyUnused}: {@code _},
+ * {@code ignore}, {@code expected}, or starting with {@code ignored}/{@code unused}).
  */
 public final class EmptyCatchRule extends AbstractRule {
 
   private static final RuleId ID = new RuleId("CK-EMPTY-CATCH");
-  private static final Set<String> EXEMPT_NAMES = Set.of("ignored", "ignore", "expected");
 
   @Override
   public RuleId id() {
@@ -57,7 +57,7 @@ public final class EmptyCatchRule extends AbstractRule {
       @Override
       public Void visitCatch(CatchTree node, RuleContext ctx) {
         if (node.getBlock().getStatements().isEmpty()
-            && !EXEMPT_NAMES.contains(node.getParameter().getName().toString())) {
+            && !IntentionallyUnused.isMarked(node.getParameter().getName().toString())) {
           ctx.report(node, "Empty catch block swallows the exception. Log it, rethrow it, or "
               + "rename the variable to 'ignored' if intentional.");
         }

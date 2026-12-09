@@ -76,6 +76,68 @@ class PqcBlsSchemeTest {
       }
       """;
 
+  /**
+   * BLS assembled from the pairing primitives (#167): a message hashed to G2 and, in the same method,
+   * multiplied by a scalar (signing) or paired (verifying). A pairing or a G2 multiply without the
+   * hash, as in a KZG commitment, and a hash alone, are not signatures and stay silent.
+   */
+  private static final String PRIMITIVES = """
+      package org.bouncycastle.crypto.bls;
+      import java.math.BigInteger;
+      class T3 {
+        static final class BLS12_381G2Point {
+          BLS12_381G2Point multiply(BigInteger k) { return this; }
+          BLS12_381G2Point constantTimeMultiply(BigInteger k) { return this; }
+          BLS12_381G2Point add(BLS12_381G2Point p) { return this; }
+        }
+        static class BLS12_381G2HashToCurve {
+          BLS12_381G2HashToCurve(byte[] dst) {}
+          BLS12_381G2Point hashToCurve(byte[] m) { return null; }
+        }
+        static class BLS12_381Pairing {
+          static Object pair(Object p, BLS12_381G2Point q) { return null; }
+          static Object multiPair(Object[] p, BLS12_381G2Point[] q) { return null; }
+        }
+        static class Other {
+          BLS12_381G2Point hashToCurve(byte[] m) { return null; }
+        }
+        BLS12_381G2Point sign(BigInteger sk, byte[] m, byte[] dst) {
+          BLS12_381G2Point h = new BLS12_381G2HashToCurve(dst).hashToCurve(m); // sig
+          return h.constantTimeMultiply(sk);
+        }
+        boolean verify(Object pk, byte[] m, BLS12_381G2Point s, Object g1) {
+          BLS12_381G2HashToCurve hasher = new BLS12_381G2HashToCurve(m);
+          return BLS12_381Pairing.pair(pk, hasher.hashToCurve(m)) == BLS12_381Pairing.pair(g1, s); // sig
+        }
+        BLS12_381G2Point hashOnly(byte[] m) {
+          return new BLS12_381G2HashToCurve(m).hashToCurve(m).add(null);
+        }
+        Object commitment(Object g1, BLS12_381G2Point g2, BigInteger tau) {
+          return BLS12_381Pairing.pair(g1, g2.multiply(tau));
+        }
+        BLS12_381G2Point otherHash(byte[] m, BigInteger k) {
+          return new Other().hashToCurve(m).multiply(k);
+        }
+      }
+      """;
+
+  @Test
+  void reportsBlsAssembledFromThePairingPrimitives() {
+    assertTagged("org.bouncycastle.crypto.bls.T3", PRIMITIVES);
+    for (Finding finding : RuleTestHarness.run(new PqcSignatureRule(), "org.bouncycastle.crypto.bls.T3", PRIMITIVES)
+        .findings()) {
+      assertTrue(finding.message().startsWith("BLS12_381") && finding.message().contains("aggregat"),
+          finding.message());
+    }
+  }
+
+  @Test
+  void ignoresThePrimitivesOutsideBouncyCastle() {
+    String source = PRIMITIVES.replace("package org.bouncycastle.crypto.bls;", "package com.example.bls;")
+        .replace(" // sig", "");
+    assertTagged("com.example.bls.T3", source);
+  }
+
   @Test
   void reportsTheStaticSchemeCalls() {
     assertTagged("org.bouncycastle.crypto.bls.T1", SCHEMES);

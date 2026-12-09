@@ -170,6 +170,36 @@ class PqcKeyMaterialRuleTest {
   }
 
   /**
+   * A cast through a type annotation or to an intersection type still names the key type (#151); a
+   * generic key type spelled the same ways is not reported.
+   */
+  @Test
+  void flagsAnnotatedAndIntersectionCasts() {
+    RuleTestHarness.assertFixture(rule, "P4C", """
+        import java.io.Serializable;
+        import java.lang.annotation.ElementType;
+        import java.lang.annotation.Target;
+        import java.security.Key;
+        import java.security.PublicKey;
+        import java.security.interfaces.ECPublicKey;
+        import java.security.interfaces.RSAPublicKey;
+        class P4C {
+          @Target(ElementType.TYPE_USE) @interface NonNull {}
+          Object annotated(Key key) {
+            return (@NonNull RSAPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object intersection(Key key) {
+            return (Serializable & ECPublicKey) key; // :: CK-PQC-KEY-MATERIAL
+          }
+          Object generic(Key key) {
+            Object a = (@NonNull PublicKey) key;
+            return (PublicKey & Serializable) key;
+          }
+        }
+        """);
+  }
+
+  /**
    * The Java 21 spelling of the instanceof chain: a type pattern in a switch, and a pattern nested in
    * a record pattern. The pattern of an instanceof is reported once, not once as the test and once as
    * the binding (#151).
@@ -282,6 +312,34 @@ class PqcKeyMaterialRuleTest {
             new RSAKeyGenerator(); // :: CK-PQC-KEY-MATERIAL
             new OctetKeyPairGenerator(); // :: CK-PQC-KEY-MATERIAL
             new MLKEMKeyPairGenerator();
+          }
+        }
+        """);
+  }
+
+  /**
+   * #199: a type test and the cast it guards are one use of a family. Only the first key type
+   * site of a family in a method reports; another family in the same method still does.
+   */
+  @Test
+  void reportsOnlyTheFirstKeyTypeSiteOfAFamilyInAMethod() {
+    RuleTestHarness.assertFixture(rule, "N199", """
+        import java.security.Key;
+        import java.security.interfaces.ECKey;
+        import java.security.interfaces.RSAKey;
+        import java.security.interfaces.RSAPrivateCrtKey;
+        class N199 {
+          int size(Key key) {
+            if (key instanceof RSAKey) { // :: CK-PQC-KEY-MATERIAL
+              RSAKey rsa = (RSAKey) key;
+              return rsa.getModulus().bitLength() + ((RSAPrivateCrtKey) key).hashCode();
+            } else if (key instanceof ECKey) { // :: CK-PQC-KEY-MATERIAL
+              return ((ECKey) key).getParams().getOrder().bitLength();
+            }
+            return 0;
+          }
+          int other(Key key) {
+            return ((RSAKey) key).getModulus().bitLength(); // :: CK-PQC-KEY-MATERIAL
           }
         }
         """);

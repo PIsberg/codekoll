@@ -90,6 +90,93 @@ class BindingContractRulesTest {
         """.formatted(JACKSON));
   }
 
+  private static final String GSON = """
+        static class RuntimeTypeAdapterFactory<T> {
+          static <T> RuntimeTypeAdapterFactory<T> of(Class<T> base) { return null; }
+          static <T> RuntimeTypeAdapterFactory<T> of(Class<T> base, String field) { return null; }
+          RuntimeTypeAdapterFactory<T> registerSubtype(Class<? extends T> type) { return this; }
+          RuntimeTypeAdapterFactory<T> registerSubtype(Class<? extends T> type, String label) { return this; }
+        }
+        static class GsonBuilder {
+          GsonBuilder registerTypeAdapterFactory(Object factory) { return this; }
+        }
+        sealed interface Shape permits Circle, Square, Triangle {}
+        record Circle(double r) implements Shape {}
+        record Square(double side) implements Shape {}
+        record Triangle(double base) implements Shape {}
+      """;
+
+  /**
+   * Gson's RuntimeTypeAdapterFactory registers subtypes in code (#134): a permitted subtype left out
+   * fails at run time ("cannot serialize ...; did you forget to register a subtype?").
+   */
+  @Test
+  void gsonRegistrationMissingAPermittedSubtypeFlagged() {
+    RuleTestHarness.assertFixture(new SealedSubtypesDriftRule(), "P3", """
+        class P3 {
+        %s
+          void chained(GsonBuilder gson) {
+            gson.registerTypeAdapterFactory(
+                RuntimeTypeAdapterFactory.of(Shape.class, "type") // :: CK-SEALED-SUBTYPES-DRIFT
+                .registerSubtype(Circle.class, "circle")
+                .registerSubtype(Square.class));
+          }
+          void local(GsonBuilder gson) {
+            var shapes = RuntimeTypeAdapterFactory.of(Shape.class); // :: CK-SEALED-SUBTYPES-DRIFT
+            shapes.registerSubtype(Circle.class).registerSubtype(Triangle.class);
+            gson.registerTypeAdapterFactory(shapes);
+          }
+        }
+        """.formatted(GSON));
+  }
+
+  /**
+   * Silent when every permitted subtype is registered, and whenever the registration is not all in
+   * view: a factory returned, handed to another method or registered with a non-literal class may
+   * get its other subtypes elsewhere.
+   */
+  @Test
+  void gsonRegistrationCompleteOrOutOfViewAllowed() {
+    RuleTestHarness.assertFixture(new SealedSubtypesDriftRule(), "N3", """
+        class N3 {
+        %s
+          sealed interface Animal permits Mammal {}
+          sealed interface Mammal extends Animal permits Cat, Dog {}
+          record Cat() implements Mammal {}
+          record Dog() implements Mammal {}
+          interface Open {}
+          record Leaf() implements Open {}
+          static class Factory {
+            static <T> RuntimeTypeAdapterFactory<T> of(Class<T> base) { return null; }
+          }
+          void complete(GsonBuilder gson) {
+            gson.registerTypeAdapterFactory(RuntimeTypeAdapterFactory.of(Shape.class)
+                .registerSubtype(Circle.class).registerSubtype(Square.class).registerSubtype(Triangle.class));
+            gson.registerTypeAdapterFactory(RuntimeTypeAdapterFactory.of(Animal.class)
+                .registerSubtype(Cat.class).registerSubtype(Dog.class));
+            gson.registerTypeAdapterFactory(RuntimeTypeAdapterFactory.of(Open.class).registerSubtype(Leaf.class));
+            gson.registerTypeAdapterFactory(Factory.of(Shape.class).registerSubtype(Circle.class));
+          }
+          RuntimeTypeAdapterFactory<Shape> returned() {
+            return RuntimeTypeAdapterFactory.of(Shape.class).registerSubtype(Circle.class);
+          }
+          void handedOn(GsonBuilder gson) {
+            RuntimeTypeAdapterFactory<Shape> shapes = RuntimeTypeAdapterFactory.of(Shape.class);
+            shapes.registerSubtype(Circle.class);
+            more(shapes);
+            gson.registerTypeAdapterFactory(shapes);
+          }
+          void more(RuntimeTypeAdapterFactory<Shape> shapes) {
+            shapes.registerSubtype(Square.class).registerSubtype(Triangle.class);
+          }
+          void computed(GsonBuilder gson, Class<? extends Shape> extra) {
+            gson.registerTypeAdapterFactory(RuntimeTypeAdapterFactory.of(Shape.class)
+                .registerSubtype(Circle.class).registerSubtype(extra));
+          }
+        }
+        """.formatted(GSON));
+  }
+
   @Test
   void bindingContractTheTypeCannotMeetFlagged() {
     RuleTestHarness.assertFixture(new RecordBindingTrapRule(), "P2", """

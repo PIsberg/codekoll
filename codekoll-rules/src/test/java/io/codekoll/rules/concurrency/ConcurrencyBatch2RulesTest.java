@@ -62,6 +62,29 @@ class ConcurrencyBatch2RulesTest {
   }
 
   @Test
+  void weaklyConsistentConcurrentCollectionsAllowed() {
+    RuleTestHarness.assertFixture(new ConcurrentModRule(), "N2c", """
+        import java.util.concurrent.BlockingQueue;
+        import java.util.concurrent.CopyOnWriteArrayList;
+        class N2c {
+          boolean m(BlockingQueue<Runnable> queue, Object t) {
+            for (Runnable e : queue) {
+              if (e == t && queue.remove(e)) {
+                return true;
+              }
+            }
+            return false;
+          }
+          void c(CopyOnWriteArrayList<String> items) {
+            for (String item : items) {
+              items.remove(item);
+            }
+          }
+        }
+        """);
+  }
+
+  @Test
   void removeIfAndOtherCollectionAllowed() {
     RuleTestHarness.assertFixture(new ConcurrentModRule(), "N2", """
         import java.util.ArrayList;

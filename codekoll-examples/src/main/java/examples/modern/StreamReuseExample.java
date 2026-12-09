@@ -24,6 +24,29 @@ public class StreamReuseExample {
     return total + ":" + all;
   }
 
+  /** Only one arm runs, so the stream is consumed once: no finding. */
+  public Object oneArmPerPath(Stream<Object> s, boolean flag, int mode) {
+    Object a = flag ? s.count() : s.toList();
+    return a;
+  }
+
+  public Object ifElseAndSwitch(Stream<Object> s, int mode) {
+    if (mode == 0) {
+      return s.count();
+    } else {
+      return s.toList();
+    }
+  }
+
+  public Object switchArms(Stream<Object> s, int mode) {
+    switch (mode) {
+      case 0:
+        return s.count();
+      default:
+        return s.toList();
+    }
+  }
+
   public String fixed(Stream<String> names) {
     List<String> all = names.toList();
     long total = all.size();

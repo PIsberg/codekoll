@@ -8,6 +8,7 @@ import io.codekoll.api.RuleId;
 import io.codekoll.api.RulePack;
 import io.codekoll.api.Severity;
 import io.codekoll.rules.support.AbstractRule;
+import io.codekoll.rules.support.IntentionallyUnused;
 import io.codekoll.rules.support.RuleContext;
 import java.util.Set;
 import javax.lang.model.element.Element;
@@ -41,8 +42,8 @@ public final class UnusedLocalRule extends AbstractRule {
   @Override
   public String explanation() {
     return "A local that is only declared or only assigned does no work. Enhanced-for "
-        + "variables, the unnamed variable, annotated locals and names starting with ignored "
-        + "or unused are exempt.";
+        + "variables, the unnamed variable, annotated locals, the names ignore and expected, names "
+        + "starting with ignored or unused, and anything under @SuppressWarnings(\"unused\") are exempt.";
   }
 
   @Override
@@ -65,6 +66,7 @@ public final class UnusedLocalRule extends AbstractRule {
       public Void visitVariable(VariableTree node, RuleContext ctx) {
         Element e = ctx.trees().getElement(getCurrentPath());
         if (e != null && e.getKind() == ElementKind.LOCAL_VARIABLE && !isExempt(node)
+            && !UnusedSuppression.covers(e)
             && !reads.contains(e)) {
           String name = node.getName().toString();
           ctx.report(node, node.getInitializer() == null
@@ -76,7 +78,7 @@ public final class UnusedLocalRule extends AbstractRule {
 
       private boolean isExempt(VariableTree node) {
         String name = node.getName().toString();
-        return name.isEmpty() || "_".equals(name) || name.startsWith("ignored") || name.startsWith("unused")
+        return name.isEmpty() || IntentionallyUnused.isMarked(name)
             || !node.getModifiers().getAnnotations().isEmpty()
             || getCurrentPath().getParentPath().getLeaf() instanceof EnhancedForLoopTree;
       }

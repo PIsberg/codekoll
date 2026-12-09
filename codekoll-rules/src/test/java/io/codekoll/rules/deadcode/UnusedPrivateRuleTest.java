@@ -41,6 +41,95 @@ class UnusedPrivateRuleTest {
   }
 
   @Test
+  void exemptNativeMethod() { // #105
+    RuleTestHarness.assertFixture(rule, "N20", """
+        class N20 {
+          private native void callback();
+        }
+        """);
+  }
+
+  @Test
+  void exemptSuppressWarningsUnusedOnMemberAndType() { // #104
+    RuleTestHarness.assertFixture(rule, "N21", """
+        class N21 {
+          @SuppressWarnings("unused")
+          private int a;
+          @SuppressWarnings({"rawtypes", "unused"})
+          private void b() {}
+          @SuppressWarnings("unused")
+          static class Inner {
+            private int c;
+          }
+        }
+        """);
+  }
+
+  @Test
+  void otherSuppressWarningsStillFlagged() { // #104
+    RuleTestHarness.assertFixture(rule, "P21", """
+        class P21 {
+          @SuppressWarnings("rawtypes") // :: CK-UNUSED-PRIVATE
+          private int a;
+        }
+        """);
+  }
+
+  @Test
+  void exemptFieldsOfSerializableTypeExceptTransient() { // #103
+    RuleTestHarness.assertFixture(rule, "N22", """
+        class N22 implements java.io.Serializable {
+          private int kept;
+          private transient int dropped; // :: CK-UNUSED-PRIVATE
+        }
+        """);
+  }
+
+  @Test
+  void exemptInstanceFieldsOfTypesPassedToAReflectiveMapper() { // #103
+    RuleTestHarness.assertFixture(rule, "N23", """
+        import java.util.List;
+        class N23 {
+          static class Gson {
+            <T> T fromJson(String s, Class<T> c) { return null; }
+            String toJson(Object o) { return ""; }
+          }
+          static class TypeToken<T> {}
+          static class ObjectMapper {
+            <T> T readValue(String s, TypeToken<T> t) { return null; }
+          }
+          private static class ByClassLiteral {
+            private String name;
+            private static int counter; // :: CK-UNUSED-PRIVATE
+          }
+          private static class ByStaticType {
+            private int id;
+          }
+          private static class ByTypeArgument {
+            private long when;
+          }
+          private static class NotMapped {
+            private int left; // :: CK-UNUSED-PRIVATE
+          }
+          Object read(Gson g, ObjectMapper m, ByStaticType out, String s) {
+            g.toJson(out);
+            m.readValue(s, new TypeToken<List<ByTypeArgument>>() {});
+            return g.fromJson(s, ByClassLiteral.class);
+          }
+        }
+        """);
+  }
+
+  @Test
+  void flagsUnusedEmptyPrivateMethod() { // #108: private and unused is dead, even when empty
+    RuleTestHarness.assertFixture(rule, "P108", """
+        class P108 {
+          private void stub() {} // :: CK-UNUSED-PRIVATE
+        }
+        """);
+  }
+
+  @Test
   void flagsNeverReferencedField() { // 010 FR-003
     RuleTestHarness.assertFixture(rule, "P2", """
         class P2 {

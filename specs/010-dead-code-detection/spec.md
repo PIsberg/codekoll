@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-15
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "implement so codekoll can identify and report dead code"
 
@@ -71,7 +71,7 @@ A developer can see dead-code findings in every existing output format alongside
 
 - Generated sources and test sources: findings in generated code are not reported; test sources follow the existing test-source behaviour.
 - Code reachable only through reflection, dependency injection, or serialization hooks must not be reported.
-- Empty or stub methods and `default`-only `switch` branches are not dead code.
+- `default`-only `switch` branches are not dead code. An unused private method is reported even when its body is empty (it is private, so nothing outside the file can call it).
 - A statement after an infinite loop with no exit does not compile (JLS 14.22): codekoll lists the file as skipped and no rule reports it.
 - Non-private members (public, protected, package-private) are not reported in this feature.
 
@@ -81,15 +81,15 @@ A developer can see dead-code findings in every existing output format alongside
 
 - **FR-001**: The scanner MUST report, as unreachable code, the statement that follows an `if` whose condition is constant true and whose branch ends in a return, throw, break, continue or yield. A statement after a plain return, throw, break or continue is a compile error (JLS 14.22), which codekoll reports by listing the file as skipped.
 - **FR-002**: The scanner MUST report an `if` branch or a `?:` arm guarded by a condition that is constant-false as dead code, except for the documented constant-flag idiom (User Story 1, scenario 4). A loop whose condition is constant false is a compile error (JLS 14.22) and no rule reports it.
-- **FR-003**: The scanner MUST report private methods, private fields and local variables that are never used within their declaring class. Never-read-but-written counts as unused.
+- **FR-003**: The scanner MUST report private methods, private fields and local variables that are never used within their compilation unit (the top-level class and every type nested in it, which share private access, JLS 6.6.1). Never-read-but-written counts as unused.
 - **FR-004**: The scanner MUST NOT report a private member that is referenced by method reference or lambda, carries any annotation, is a field of a type carrying an annotation outside `java.lang` and JSpecify, or is required by a serialization contract.
 - **FR-005**: Every dead-code finding MUST carry rule ID, file, line, a message naming the dead element, and an explanation and fix reachable through `--explain`.
 - **FR-006**: Dead-code findings MUST appear in all existing output formats and be controllable by the existing enable/disable, severity and suppression mechanisms.
 - **FR-007**: Findings where certainty depends on heuristics (the unused private member and unused local rules) MUST be INFO severity (Constitution Principle III). Unreachable-statement and constant-false-branch findings MUST be WARNING severity.
-- **FR-011**: The project's rule specification MUST be amended in the same change to list unused private members and unused locals as allowed single-class rules.
 - **FR-008**: Each rule MUST have a buggy and a fixed documented example, and a negative case for every exemption in FR-002 and FR-004.
-- **FR-009**: The scanner MUST NOT report public, protected or package-private members, nor perform analysis across classes (see Assumptions).
+- **FR-009**: The scanner MUST NOT report public, protected or package-private members, nor perform analysis across compilation units (see Assumptions).
 - **FR-010**: Scanning the project's own sources with the new rules MUST produce no ERROR findings.
+- **FR-011**: The project's rule specification MUST be amended in the same change to list unused private members and unused locals as allowed single-class rules.
 
 ### Key Entities
 
@@ -108,7 +108,6 @@ A developer can see dead-code findings in every existing output format alongside
 ## Assumptions
 
 - Cross-class detection of unused public or package-private members (whole-program analysis) is out of scope; the project constitution restricts v1 to method-local or single-class analysis, and it belongs under Future Work.
-- Unused private members and unused local variables count as single-class analysis; this needs an explicit statement in the project's rule specification, which is updated with the change.
 - Dead code is reported, never removed automatically.
 - Findings follow the project's precision-over-recall principle: when in doubt, stay silent.
 - Unused private members and locals (User Story 2) are in this feature. The project's rule specification is amended in the same change to list them as allowed single-class rules (Constitution Principle VI).

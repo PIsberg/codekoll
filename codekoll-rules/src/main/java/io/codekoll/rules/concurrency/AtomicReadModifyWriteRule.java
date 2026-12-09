@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -144,6 +145,7 @@ public final class AtomicReadModifyWriteRule extends AbstractRule {
 
       private boolean isAtomic(@Nullable Element element, RuleContext ctx) {
         return element != null
+            && element.asType().getKind() == TypeKind.DECLARED
             && ATOMIC_TYPES.stream().anyMatch(fqn -> ctx.isSubtypeOf(element.asType(), fqn));
       }
     };

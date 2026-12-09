@@ -140,6 +140,29 @@ class PerformanceRulesTest {
   }
 
   @Test
+  void internOfCopyAllowed() {
+    RuleTestHarness.assertFixture(new NewWrapperRule(), "N3i", """
+        class N3i {
+          boolean m(String s) {
+            return (new String(s)).intern() == s;
+          }
+        }
+        """);
+  }
+
+  @Test
+  void newStringNotInternedStillFlaggedDespiteIntern() {
+    RuleTestHarness.assertFixture(new NewWrapperRule(), "P3i", """
+        class P3i {
+          String m(String s) {
+            String copy = new String(s); // :: CK-NEW-WRAPPER
+            return copy.intern();
+          }
+        }
+        """);
+  }
+
+  @Test
   void valueOfAndCharArrayStringAllowed() {
     RuleTestHarness.assertFixture(new NewWrapperRule(), "N3", """
         class N3 {

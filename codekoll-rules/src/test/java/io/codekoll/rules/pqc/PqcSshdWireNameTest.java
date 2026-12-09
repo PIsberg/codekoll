@@ -130,6 +130,206 @@ class PqcSshdWireNameTest {
     assertTrue(kex.get(2).startsWith("curve25519-sha256 is listed before the post-quantum"), kex.get(2));
   }
 
+  /**
+   * {@code BuiltinSignatures.fromString(s)} returns the constant whose {@code name()} equals {@code s}
+   * ignoring case, and {@code valueOf(s)} (both enums) the one named exactly {@code s} (2.20.1, javap
+   * -c). Both name a constant, not a wire name, so {@code fromString("ssh-rsa")} returns null.
+   */
+  @Test
+  void reportsConstantsChosenByTheirJavaName() {
+    assertTagged("org.apache.sshd.common.T2", """
+        package org.apache.sshd.common;
+        class T2 {
+          enum BuiltinDHFactories {
+            curve25519, mlkem768x25519;
+          }
+          enum BuiltinSignatures {
+            rsa, ed25519;
+            static BuiltinSignatures fromString(String s) { return null; }
+          }
+          void signatures(String fromConfig) {
+            BuiltinSignatures.fromString("RSA"); // sig
+            BuiltinSignatures.valueOf("ed25519"); // sig
+            BuiltinSignatures.fromString("ssh-rsa");
+            BuiltinSignatures.fromString(fromConfig);
+            boolean known = BuiltinSignatures.fromString("rsa") != null;
+          }
+          void kex1() {
+            BuiltinDHFactories.valueOf("curve25519"); // kex
+          }
+          void kex2() {
+            BuiltinDHFactories.valueOf("mlkem768x25519");
+          }
+        }
+        """);
+  }
+
+  /**
+   * The {@code Collection<String>} overloads of {@code parseSignatureList}, {@code parseDHFactoriesList}
+   * and {@code setSignatureFactoriesNames} resolve each element as one name, with no split on ','
+   * (2.20.1, javap -c), given here as {@code List.of(...)} or {@code Arrays.asList(...)} of constants.
+   */
+  @Test
+  void reportsConstantCollectionsOfNames() {
+    assertTagged("org.apache.sshd.common.T3", """
+        package org.apache.sshd.common;
+        import java.util.Arrays;
+        import java.util.Collection;
+        import java.util.List;
+        class T3 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+            static Object parseDHFactoriesList(Collection<String> names) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static Object parseSignatureList(Collection<String> names) { return null; }
+          }
+          interface SignatureFactoriesManager {
+            default void setSignatureFactoriesNames(String... names) {}
+            default void setSignatureFactoriesNames(Collection<String> names) {}
+          }
+          void signatures(SignatureFactoriesManager manager, List<String> fromConfig, String name) {
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519", "rsa-sha2-512")); // sig
+            manager.setSignatureFactoriesNames(Arrays.asList("ecdsa-sha2-nistp256")); // sig
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519,rsa-sha2-512"));
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519", name));
+            BuiltinSignatures.parseSignatureList(fromConfig);
+          }
+          void kex1() {
+            BuiltinDHFactories.parseDHFactoriesList(List.of("curve25519-sha256", "mlkem768x25519-sha256")); // kex
+          }
+          void kex2() {
+            BuiltinDHFactories.parseDHFactoriesList(List.of("mlkem768x25519-sha256", "curve25519-sha256"));
+          }
+        }
+        """);
+  }
+
+  /**
+   * An array of constants given to the {@code String...} overloads, which pass
+   * {@code Arrays.asList(names)} to the Collection overload (2.20.1, javap -c): one name per element.
+   */
+  @Test
+  void reportsConstantArraysOfNames() {
+    assertTagged("org.apache.sshd.common.T4", """
+        package org.apache.sshd.common;
+        class T4 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+            static Object parseDHFactoriesList(String... names) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static Object parseSignatureList(String... names) { return null; }
+          }
+          void signatures(String[] fromConfig, String name) {
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519", "rsa-sha2-512"}); // sig
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519,rsa-sha2-512"});
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519", name});
+            BuiltinSignatures.parseSignatureList(fromConfig);
+          }
+          void kex1() {
+            BuiltinDHFactories.parseDHFactoriesList(new String[] {"curve25519-sha256"}); // kex
+          }
+        }
+        """);
+  }
+
+  /**
+   * The same methods called bare: statically imported, or inherited by a provider subclass
+   * ({@code setAlgorithm("RSA")} in a constructor). javac resolves the bare name to the same method.
+   */
+  @Test
+  void reportsBareCallsOfTheSameMethods() {
+    assertTagged("org.apache.sshd.common.T5", """
+        package org.apache.sshd.common;
+        import static org.apache.sshd.common.T5.BuiltinDHFactories.parseDHFactoriesList;
+        import static org.apache.sshd.common.T5.BuiltinSignatures.fromFactoryName;
+        import static org.apache.sshd.common.T5.BuiltinSignatures.parseSignatureList;
+        import static org.apache.sshd.common.T5.KeyUtils.generateKeyPair;
+        class T5 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static BuiltinSignatures fromFactoryName(String name) { return null; }
+          }
+          static final class KeyUtils {
+            static Object generateKeyPair(String type, int size) { return null; }
+          }
+          abstract static class AbstractGeneratorHostKeyProvider {
+            void setAlgorithm(String algorithm) {}
+          }
+          static class HostKeys extends AbstractGeneratorHostKeyProvider {
+            HostKeys() {
+              setAlgorithm("RSA"); // sig
+            }
+          }
+          static class Unrelated {
+            void setAlgorithm(String algorithm) {}
+            void use() {
+              setAlgorithm("RSA");
+            }
+          }
+          void signatures() {
+            parseSignatureList("ssh-ed25519,rsa-sha2-512"); // sig
+            fromFactoryName("ssh-rsa"); // sig
+            generateKeyPair("ssh-rsa", 3072); // sig
+          }
+          void kex() {
+            parseDHFactoriesList("curve25519-sha256"); // kex
+          }
+        }
+        """);
+  }
+
+  /**
+   * A key decoder's {@code generateKeyPair(size)} (KeyEntryResolver's default, or the ECDSA override)
+   * initializes the generator its {@code getKeyPairGenerator()} names: RSA, DSA, EC or EdDSA by
+   * decoder class (2.20.1, javap -c). The security-key decoders throw instead.
+   */
+  @Test
+  void reportsKeysGeneratedThroughADecoder() {
+    assertTagged("org.apache.sshd.common.T6", """
+        package org.apache.sshd.common;
+        class T6 {
+          interface KeyEntryResolver {
+            default Object generateKeyPair(int size) { return null; }
+          }
+          static class RSAPublicKeyDecoder implements KeyEntryResolver {
+            static final RSAPublicKeyDecoder INSTANCE = new RSAPublicKeyDecoder();
+          }
+          static class GenericEd25519PublicKeyDecoder implements KeyEntryResolver {}
+          static final class Ed25519PublicKeyDecoder extends GenericEd25519PublicKeyDecoder {
+            static final Ed25519PublicKeyDecoder INSTANCE = new Ed25519PublicKeyDecoder();
+          }
+          static class ECDSAPublicKeyEntryDecoder implements KeyEntryResolver {
+            @Override
+            public Object generateKeyPair(int size) { return null; }
+          }
+          static class SkED25519PublicKeyEntryDecoder implements KeyEntryResolver {
+            @Override
+            public Object generateKeyPair(int size) { throw new UnsupportedOperationException(); }
+          }
+          void keys(KeyEntryResolver any, int size) {
+            RSAPublicKeyDecoder.INSTANCE.generateKeyPair(2048); // sig
+            Ed25519PublicKeyDecoder.INSTANCE.generateKeyPair(256); // sig
+            new ECDSAPublicKeyEntryDecoder().generateKeyPair(size); // sig
+            new SkED25519PublicKeyEntryDecoder().generateKeyPair(256);
+            any.generateKeyPair(size);
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {

@@ -93,6 +93,15 @@ public final class Main implements Callable<Integer> {
       description = "Exit-code threshold: error, warning, never (default: error).")
   private @Nullable String failOn;
 
+  @Option(names = "--min-attribution", paramLabel = "<pct>",
+      description = "Exit 2 when fewer than this percentage of files type-checked "
+          + "(default: 0, off; CI: 90).")
+  private @Nullable Integer minAttribution;
+
+  @Option(names = "--strict",
+      description = "Exit 2 on rule crashes and on any file that could not be type-checked.")
+  private boolean strict;
+
   @Option(names = "--rules", split = ",", paramLabel = "<id>",
       description = "Only run these rule ids.")
   private Set<String> ruleIds = Set.of();
@@ -352,7 +361,7 @@ public final class Main implements Callable<Integer> {
     Attribution attribution = Attribution.empty();
     for (SourceUnit unit : workspace.units()) {
       AnalysisResult unitResult =
-          new CompilationDriver(unit.release(), unit.classpathString())
+          new CompilationDriver(unit.release(), unit.classpathString(), workspace.sourcePath())
               .analyzePaths(unit.files(), unit.testSourceRoots(), rules);
       findings.addAll(unitResult.findings());
       skipped.putAll(unitResult.skippedFiles());
@@ -525,6 +534,30 @@ public final class Main implements Callable<Integer> {
   }
 
   private int exitCode(AnalysisResult result, Settings settings) {
+    int gate = attributionGate(result, settings);
+    return gate != 0 ? gate : findingsExitCode(result, settings);
+  }
+
+  /** CLI-SPEC section 6: exit 2 when coverage is below the threshold, or under --strict. */
+  private int attributionGate(AnalysisResult result, Settings settings) {
+    int threshold = settings.integer("report.min-attribution", minAttribution, 0);
+    int coverage = result.attribution().coveragePercent();
+    if (threshold > 0 && coverage < threshold) {
+      warn("type-check coverage " + coverage + " % is below --min-attribution " + threshold);
+      return 2;
+    }
+    if (strict && !result.attribution().complete()) {
+      warn("--strict: " + coverage + " % of files type-checked, not all");
+      return 2;
+    }
+    if (strict && !result.ruleFailures().isEmpty()) {
+      warn("--strict: " + result.ruleFailures().size() + " rule failure(s)");
+      return 2;
+    }
+    return 0;
+  }
+
+  private int findingsExitCode(AnalysisResult result, Settings settings) {
     return switch (settings.string("report.fail-on", failOn, "error")) {
       case "never" -> 0;
       case "warning" -> result.findings().stream()

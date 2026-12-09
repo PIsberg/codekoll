@@ -113,6 +113,18 @@ class RefEqualityRuleTest {
         """);
   }
 
+  /** Found in the wild (#195): the copy avoids pooling s as a side effect of the test. */
+  @Test
+  void allowsInternOfCopyIdiom() {
+    RuleTestHarness.assertFixture(rule, "N7", """
+        class N7 {
+          boolean m(String s) {
+            return new String(s).intern() == s;
+          }
+        }
+        """);
+  }
+
   /** A call named intern() on a different receiver is still a reference comparison. */
   @Test
   void flagsInternOfADifferentString() {

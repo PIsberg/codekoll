@@ -55,6 +55,32 @@ class EmptyCatchRuleTest {
         """);
   }
 
+  /**
+   * The intentionally-unused names are one list shared with CK-UNUSED-LOCAL (#113): {@code unused} and
+   * the {@code ignored}/{@code unused} prefixes too; an ordinary name stays a finding.
+   */
+  @Test
+  void allowsTheNamesUnusedLocalAccepts() {
+    RuleTestHarness.assertFixture(rule, "N3", """
+        class N3 {
+          void m() {
+            try {
+              System.gc();
+            } catch (RuntimeException unused) {
+            }
+            try {
+              System.gc();
+            } catch (RuntimeException ignoredFailure) {
+            }
+            try {
+              System.gc();
+            } catch (RuntimeException failure) { // :: CK-EMPTY-CATCH
+            }
+          }
+        }
+        """);
+  }
+
   @Test
   void allowsNonEmptyCatch() {
     RuleTestHarness.assertFixture(rule, "N2", """

@@ -29,7 +29,6 @@ final class Settings {
 
   /** Schema keys accepted by the parser but not yet acted on, with where they land. */
   private static final Map<String, String> NOT_YET_APPLIED = Map.of(
-      "report.min-attribution", "Milestone 14",
       "report.baseline", "Milestone 15",
       "resolve.timeout", "Milestone 13",
       "rules.rule-path", "Milestone 12's second half");

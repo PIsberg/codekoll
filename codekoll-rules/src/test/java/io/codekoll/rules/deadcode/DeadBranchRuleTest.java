@@ -158,6 +158,50 @@ class DeadBranchRuleTest {
         """);
   }
 
+  /** A flag read through its class, as from another file (#114): a named constant, not a literal. */
+  @Test
+  void silentOnQualifiedConstantFlags() { // 010 FR-002 FR-008
+    RuleTestHarness.assertFixture(rule, "N6", """
+        class N6 {
+          static final class Config { static final boolean DEBUG = false; }
+          void m() {
+            if (Config.DEBUG) {
+              System.out.println("a");
+            }
+            if (!N6.Config.DEBUG) {
+              System.out.println("b");
+            } else {
+              System.out.println("c");
+            }
+            int v = Config.DEBUG ? 1 : 2;
+            System.out.println(v);
+          }
+        }
+        """);
+  }
+
+  /**
+   * A cast operand is not evaluated (#114): {@code (int) 2.5 > 2} is false, while comparing the
+   * uncast literals would say true, so a cast keeps the condition unknown.
+   */
+  @Test
+  void silentOnCastOperands() { // 010 FR-002 FR-008
+    RuleTestHarness.assertFixture(rule, "N7", """
+        class N7 {
+          void m() {
+            if ((int) 2.5 > 2) {
+              System.out.println("a");
+            }
+            if ((boolean) false) {
+              System.out.println("b");
+            }
+            int v = (long) 1 == 2 ? 1 : 2;
+            System.out.println(v);
+          }
+        }
+        """);
+  }
+
   @Test
   void silentOnDoWhileFalse() { // 010 FR-002 FR-008
     RuleTestHarness.assertFixture(rule, "N3", """

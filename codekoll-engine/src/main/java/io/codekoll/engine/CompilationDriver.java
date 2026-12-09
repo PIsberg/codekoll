@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,11 +50,31 @@ public final class CompilationDriver {
    * @param classpath user classpath for type resolution of dependencies; empty for none
    */
   public CompilationDriver(int release, String classpath) {
+    this(release, classpath, List.of());
+  }
+
+  /**
+   * @param release the {@code --release} value passed to javac
+   * @param classpath user classpath for type resolution of dependencies; empty for none
+   * @param sourcePath source roots javac may read to resolve a type no analyzed file declares, such
+   *     as a sibling module of an unbuilt reactor; those files are attributed on demand but never
+   *     analyzed, so they produce no findings
+   */
+  public CompilationDriver(int release, String classpath, List<Path> sourcePath) {
+    // -Xmaxerrs: javac reports at most 100 errors by default and drops the rest, so a file whose
+    // only error came after the cap would look clean and be analyzed with unresolved types.
     List<String> opts = new ArrayList<>(List.of("--release", Integer.toString(release),
-        "-proc:none", "-nowarn"));
+        "-proc:none", "-nowarn", "-Xmaxerrs", Integer.toString(Integer.MAX_VALUE)));
     if (!classpath.isEmpty()) {
       opts.add("-classpath");
       opts.add(classpath);
+    }
+    if (!sourcePath.isEmpty()) {
+      opts.add("-sourcepath");
+      opts.add(sourcePath.stream().map(Path::toString)
+          .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
+      // Attribute source-path files without writing class files for them.
+      opts.add("-implicit:none");
     }
     this.options = List.copyOf(opts);
   }
@@ -142,15 +163,25 @@ public final class CompilationDriver {
     JavacTask task = (JavacTask) compiler.getTask(
         null, fm, diagnostics, options, null, files);
     Iterable<? extends CompilationUnitTree> units = task.parse();
+    // Everything reported so far came from the parser: those files have a syntax error.
+    int parseDiagnostics = diagnostics.getDiagnostics().size();
     task.analyze();
 
     Map<Path, String> skipped = new LinkedHashMap<>();
     Map<URI, String> errorsBySource = new HashMap<>();
     Map<URI, Set<String>> unresolvedBySource = new HashMap<>();
-    for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+    Map<URI, Attribution.Cause> causeBySource = new HashMap<>();
+    List<Diagnostic<? extends JavaFileObject>> reported = diagnostics.getDiagnostics();
+    for (int i = 0; i < reported.size(); i++) {
+      Diagnostic<? extends JavaFileObject> d = reported.get(i);
       if (d.getKind() == Diagnostic.Kind.ERROR && d.getSource() != null) {
         URI source = d.getSource().toUri();
         errorsBySource.putIfAbsent(source, d.getLineNumber() + ": " + d.getMessage(Locale.ROOT));
+        Attribution.Cause cause = i < parseDiagnostics ? Attribution.Cause.SYNTAX_ERROR
+            : UnresolvedNames.isMissingSymbol(d) ? Attribution.Cause.MISSING_SYMBOL
+            : Attribution.Cause.OTHER;
+        // The first cause in enum order wins: a file that does not parse is a syntax error.
+        causeBySource.merge(source, cause, (a, b) -> a.compareTo(b) <= 0 ? a : b);
         String missing = UnresolvedNames.of(d);
         if (missing != null) {
           unresolvedBySource.computeIfAbsent(source, k -> new HashSet<>()).add(missing);
@@ -165,6 +196,7 @@ public final class CompilationDriver {
     List<Finding> findings = new ArrayList<>();
     List<String> ruleFailures = new ArrayList<>();
     Map<String, Integer> unresolved = new HashMap<>();
+    Map<Attribution.Cause, Integer> causes = new EnumMap<>(Attribution.Cause.class);
     int discovered = 0;
     for (CompilationUnitTree unit : units) {
       discovered++;
@@ -173,10 +205,17 @@ public final class CompilationDriver {
       String error = errorsBySource.get(uri);
       if (error != null) {
         skipped.put(path, error);
+        causes.merge(causeBySource.getOrDefault(uri, Attribution.Cause.OTHER), 1, Integer::sum);
         // Counted per file, not per error: the footer's number is how many files a missing
         // dependency cost, and one file importing three classes from it cost one.
         unresolvedBySource.getOrDefault(uri, Set.of())
             .forEach(name -> unresolved.merge(name, 1, Integer::sum));
+        continue;
+      }
+      String erroneous = ErroneousTypes.first(unit, trees);
+      if (erroneous != null) {
+        skipped.put(path, "uses a type that does not resolve: " + erroneous);
+        causes.merge(Attribution.Cause.MISSING_SYMBOL, 1, Integer::sum);
         continue;
       }
       SuppressionFilter filter = SuppressionFilter.forUnit(unit);
@@ -191,7 +230,7 @@ public final class CompilationDriver {
         .thenComparingLong(Finding::column)
         .thenComparing(f -> f.rule().value()));
     Attribution attribution =
-        new Attribution(discovered, discovered - skipped.size(), unresolved);
+        new Attribution(discovered, discovered - skipped.size(), unresolved, causes);
     return new AnalysisResult(List.copyOf(findings), skipped, List.copyOf(ruleFailures),
         attribution);
   }

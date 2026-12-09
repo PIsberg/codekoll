@@ -133,6 +133,18 @@ class UnusedLocalRuleTest {
   }
 
   @Test
+  void exemptSuppressWarningsUnusedOnEnclosingMethod() { // #104
+    RuleTestHarness.assertFixture(rule, "N30", """
+        class N30 {
+          @SuppressWarnings("unused")
+          void m() {
+            int x = 1;
+          }
+        }
+        """);
+  }
+
+  @Test
   void exemptAnnotatedLocal() { // 010 FR-008
     RuleTestHarness.assertFixture(rule, "N6", """
         class N6 {
@@ -152,6 +164,24 @@ class UnusedLocalRuleTest {
             int ignoredResult = 2;
             int unused = 3;
             int unusedValue = 4;
+          }
+        }
+        """);
+  }
+
+  /**
+   * The intentionally-unused names are one list shared with CK-EMPTY-CATCH (#113): {@code ignore} and
+   * {@code expected} by exact name too, but not as prefixes, so an unused {@code expectedCount} stays a
+   * finding.
+   */
+  @Test
+  void exemptTheNamesEmptyCatchAccepts() {
+    RuleTestHarness.assertFixture(rule, "N31", """
+        class N31 {
+          void m() {
+            int ignore = 1;
+            int expected = 2;
+            int expectedCount = 3; // :: CK-UNUSED-LOCAL
           }
         }
         """);

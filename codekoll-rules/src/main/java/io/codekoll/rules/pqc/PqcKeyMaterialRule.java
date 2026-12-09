@@ -4,6 +4,7 @@ import com.sun.source.tree.BindingPatternTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.InstanceOfTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
@@ -134,6 +135,13 @@ public final class PqcKeyMaterialRule extends AbstractRule {
         return super.visitIdentifier(node, ctx);
       }
 
+      /** A reference to a library method that chooses an algorithm, as the call would (#166). */
+      @Override
+      public Void visitMemberReference(MemberReferenceTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitMemberReference(node, ctx);
+      }
+
       @Override
       public Void visitTypeCast(TypeCastTree node, RuleContext ctx) {
         check(node, ctx);
@@ -152,6 +160,10 @@ public final class PqcKeyMaterialRule extends AbstractRule {
         return super.visitBindingPattern(node, ctx);
       }
 
+      private long start(TreePath path, Tree tree, RuleContext ctx) {
+        return ctx.trees().getSourcePositions().getStartPosition(path.getCompilationUnit(), tree);
+      }
+
       private void check(Tree node, RuleContext ctx) {
         TreePath path = getCurrentPath();
         PqcSites.match(path, ctx)
@@ -163,6 +175,13 @@ public final class PqcKeyMaterialRule extends AbstractRule {
                     && !PqcSites.enclosingMethodContains(path, ctx,
                         other -> FACTORIES.contains(other.type())
                             && !Collections.disjoint(other.keyFamilies(), request.keyFamilies())))
+            // A type test and the cast it guards are one use: the first key type site of a family
+            // in the method reports, later ones of that family do not (#199).
+            .filter(request -> request.type() != RequestType.KEY_TYPE
+                || !PqcSites.enclosingMethodContains(path, ctx,
+                    other -> other.type() == RequestType.KEY_TYPE
+                        && start(path, other.tree(), ctx) < start(path, request.tree(), ctx)
+                        && !Collections.disjoint(other.keyFamilies(), request.keyFamilies())))
             .ifPresent(request -> ctx.report(node, request.type() == RequestType.OPENPGP
                 ? PqcGuidance.openPgp(request.vulnerableNames(), Role.KEY_MATERIAL)
                 : PqcGuidance.keyMaterial(request.vulnerableNames(), request.role(), builtIn(ctx))));

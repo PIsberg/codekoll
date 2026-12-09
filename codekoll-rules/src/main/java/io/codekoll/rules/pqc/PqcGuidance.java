@@ -336,6 +336,7 @@ final class PqcGuidance {
       Map.entry("BLS12_381MessageAugmentation", NoDropIn.BLS),
       Map.entry("BLS12_381ProofOfPossession", NoDropIn.BLS),
       Map.entry("BLS12_381Aggregation", NoDropIn.BLS),
+      Map.entry("BLS12_381G2HashToCurve", NoDropIn.BLS),
       Map.entry("BIP340Signer", NoDropIn.BIP340),
       Map.entry("RSABlindSignatureClient", NoDropIn.BLIND_RSA),
       Map.entry("RSABlindSignatureServer", NoDropIn.BLIND_RSA),

@@ -20,8 +20,7 @@ document. Where this document and SPEC.md disagree on CLI surface, this document
 - **No silent under-reporting.** Today a missing dependency makes javac attribution fail, the
   file is recorded as *skipped*, and no rule runs on it. On a foreign repo this is the dominant
   failure mode, and until the §6 footer it looked identical to "clean". Attribution coverage
-  becomes a first-class, gate-able output (reported today; the gate, `--min-attribution`, is
-  still to come).
+  becomes a first-class, gate-able output (reported in the footer and gated by `--min-attribution` and `--strict`).
 - **Scale to a real repository.** Tens of thousands of files, multiple modules with *different*
   classpaths and *different* language levels, in bounded memory.
 - **Adoptable on legacy code.** A repository with 400 pre-existing findings must be able to gate
@@ -141,6 +140,14 @@ Selected with `--resolve <mode>`:
 | `auto` | `build` if opt-in was given, else `discover`. |
 | `none` | Only `--classpath` / config; nothing is discovered. |
 
+Whatever the mode, every discovered source root (main and test, every unit) is passed to javac as
+`-sourcepath`, so a type from a sibling module of a reactor that has not been built resolves from
+its sources (#198; on jjwt, 49 % to 97 % type-checked). Those files are read only to resolve
+types: a unit analyzes its own files, and a source-path file never produces a finding of another
+unit. A file that compiles without an error of its own but holds a type javac could not resolve,
+because a source-path file it relies on does not compile, is not type-checked either: it is
+skipped as `uses a type that does not resolve: <name>` and counted in the footer.
+
 `--classpath <cp>` (existing flag) is always *appended* to whatever a strategy produced, so the
 manual escape hatch composes instead of competing. A repeatable
 `--module-classpath <unitSelector>=<cp>` sets a classpath for one unit in a multi-module repo.
@@ -223,10 +230,22 @@ is wrong for a multi-module repo (different classpaths) and unbounded in memory.
     Put the missing jars on --classpath. --verbose lists every skipped file.
   ```
 
+  That run predates the `-Xmaxerrs` fix and undercounts: javac reports at most 100 errors per
+  invocation by default, so files whose errors came after the cap counted as type-checked (and got
+  rules run over unresolved types). The driver now lifts the cap. The same repository, grown to
+  891 files, reports 579 of 891 unchecked (35 %), `org.junit.jupiter.api` alone in 440 of them.
+
   The percentage is rounded down, so a run with any unchecked file never reads "100 %". A name is
   counted once per file that cannot resolve it. It comes from javac's `doesnt.exist`,
   `cant.access` and package-located `cant.resolve.location` errors; a file that failed for
-  another reason (a syntax error) is counted but names nothing. The hint will name
+  another reason is counted but names nothing. Each skipped file is also counted under one cause
+  (`Attribution.causes`, #126): a syntax error when javac reported an error while parsing it
+  (checked first: nothing after a parse error is reliable), a missing symbol for the `doesnt.exist`
+  and `cant.access` errors, any `cant.resolve*` error wherever located, and a file left with a type
+  that does not resolve, and other for the rest (a type mismatch). When syntax errors or other
+  errors occurred, the footer adds a line before the hint, for example
+  `  Not a missing dependency: 2 files with a syntax error, 1 file with another compile error. --verbose names them.`;
+  a run whose every skip is a missing symbol prints no such line. The hint will name
   `--resolve build` once Milestone 13 makes it available; until then `--classpath` is the only
   remedy, so that is what it names. ASCII only, because the old per-file line's em dash came
   out as a replacement character on a Windows console.
@@ -379,7 +398,7 @@ the registry. `--print-config` dumps the fully merged effective configuration wi
 of each value, which is the first thing to ask for in a bug report.
 
 **A key the schema defines but the current build does not act on is reported, not ignored.**
-`report.min-attribution` (Milestone 14), `report.baseline` (15), `resolve.timeout` (13) and
+`report.baseline` (15), `resolve.timeout` (13) and
 `rules.rule-path` (the second half of 12) all parse today and print a stderr note naming the
 milestone they arrive in. Accepting `baseline` in silence would tell a user their findings are
 being filtered against a file nothing reads.

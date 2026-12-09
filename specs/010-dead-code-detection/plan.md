@@ -96,8 +96,9 @@ Fires on a `VariableTree` whose element kind is `LOCAL_VARIABLE` and that `Reads
 anchored at the declaration; the message says "never used" or "assigned but never read".
 Parameters, lambda and catch parameters, try-with-resources variables and pattern bindings have
 other element kinds and are never considered. Exempt, each with a negative fixture (Principle
-III): enhanced-for variables, the unnamed variable `_`, a local carrying any annotation, and a name
-that is or starts with `ignored` or `unused`.
+III): enhanced-for variables, the unnamed variable `_`, a local carrying any annotation, the names
+`ignore` and `expected`, and a name that is or starts with `ignored` or `unused` (one list,
+`rules.support.IntentionallyUnused`, shared with CK-EMPTY-CATCH since #113).
 
 ### CK-UNUSED-PRIVATE (FR-003, FR-004, FR-009, FR-011)
 
@@ -119,6 +120,17 @@ field assigned somewhere is "written but never read". Exempt, each with a negati
 6. A method with the name of an annotated method of the same type (JUnit's `@MethodSource` with no
    value names the factory after the test).
 7. A field backing a record component (`TypeElement.getRecordComponents()`).
+8. A `native` method (#105): its caller is native code.
+9. `@SuppressWarnings("unused")` on the member or any enclosing type (#104).
+10. A non-static, non-transient field of a `Serializable` type (#103): default serialization
+    reads it.
+11. A non-static field of a type that the unit passes to a reflective mapper method (#103):
+    `fromJson`, `toJson`, `toJsonTree`, `readValue`, `readValues`, `writeValue`,
+    `writeValueAsString`, `writeValueAsBytes`, `convertValue`, `treeToValue`,
+    `valueToTree`, `readerFor`, `writerFor`, `adapter` (Gson, Jackson, JSON-B, Moshi). The
+    type is the argument's static type, a class literal, or a type argument written in the
+    argument (`new TypeToken<List<Dto>>() {}`). Matched by method name, so the mapper need not be
+    on the classpath. A DTO mapped only from another file stays reported: the rule sees one unit.
 
 ### Wiring and existing behaviour
 

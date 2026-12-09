@@ -106,6 +106,46 @@ class ModernRulesTest {
   }
 
   @Test
+  void exclusiveBranchesConsumeStreamOnce() {
+    RuleTestHarness.assertFixture(new StreamReuseRule(), "N3b", """
+        import java.util.stream.Stream;
+        class N3b {
+          Object t(Stream<Object> r, Object op) {
+            return op == null ? r.count() : r.toList();
+          }
+          Object i(Stream<Object> r, int op) {
+            if (op == 0) {
+              return r.count();
+            } else {
+              return r.toList();
+            }
+          }
+          Object s(Stream<Object> r, int op) {
+            switch (op) {
+              case 0:
+                return r.count();
+              default:
+                return r.toList();
+            }
+          }
+        }
+        """);
+  }
+
+  @Test
+  void secondTerminalAfterBranchStillFlagged() {
+    RuleTestHarness.assertFixture(new StreamReuseRule(), "P3b", """
+        import java.util.stream.Stream;
+        class P3b {
+          Object m(Stream<Object> r, boolean f) {
+            Object a = f ? r.count() : r.toList();
+            return a + "" + r.count(); // :: CK-STREAM-REUSE
+          }
+        }
+        """);
+  }
+
+  @Test
   void chronoUnsupportedFlagged() {
     RuleTestHarness.assertFixture(new ChronoUnsupportedRule(), "P4", """
         import java.time.Instant;
