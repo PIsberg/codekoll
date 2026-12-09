@@ -38,6 +38,7 @@ class BuildResolutionCliTest {
 
   private final FakeBuildTool tool = new FakeBuildTool();
   private final FakeTerminal terminal = new FakeTerminal();
+  private Path cacheDir;
   private Path dependencyA;
   private Path dependencyB;
 
@@ -59,6 +60,7 @@ class BuildResolutionCliTest {
     dependencyA = Files.createDirectories(elsewhere.resolve("deps/a"));
     dependencyB = Files.createDirectories(elsewhere.resolve("deps/b"));
     tool.classpath = dependencyA + File.pathSeparator + dependencyB;
+    cacheDir = elsewhere.resolve("cache");
   }
 
   private void maven() throws IOException {
@@ -86,7 +88,7 @@ class BuildResolutionCliTest {
     List<String> all = new ArrayList<>(List.of(args));
     all.addAll(List.of("--repo", repo.toString(), "--output", file.toString(), repo.toString()));
     StringWriter err = new StringWriter();
-    CommandLine command = new CommandLine(new Main(tool, terminal, elsewhere.resolve("cache")));
+    CommandLine command = new CommandLine(new Main(tool, terminal, cacheDir));
     command.setErr(new PrintWriter(err, true));
     int code = command.execute(all.toArray(String[]::new));
     return new Run(code, Files.exists(file) ? Files.readString(file) : "", err.toString());
@@ -302,8 +304,8 @@ class BuildResolutionCliTest {
     terminal.interactive = true;
     terminal.answer = true;
 
-    run("--resolve", "build", "--print-workspace");
-    Run second = run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
+    Run second = run("--resolve", "build", "--no-cache", "--print-workspace");
 
     assertEquals(1, terminal.questions.size(), terminal.questions.toString());
     assertTrue(terminal.questions.get(0).contains("dependency:build-classpath"),
@@ -340,10 +342,10 @@ class BuildResolutionCliTest {
     terminal.interactive = true;
     terminal.answer = true;
 
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
     Files.writeString(module.resolve("pom.xml"), "<project><build/></project>\n",
         StandardCharsets.UTF_8);
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
 
     assertEquals(2, terminal.questions.size(), terminal.questions.toString());
   }
@@ -357,9 +359,9 @@ class BuildResolutionCliTest {
     terminal.interactive = true;
     terminal.answer = true;
 
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
     Files.writeString(applied, "println 'b'\n", StandardCharsets.UTF_8);
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
 
     assertEquals(2, terminal.questions.size(), terminal.questions.toString());
   }
@@ -374,9 +376,9 @@ class BuildResolutionCliTest {
     terminal.interactive = true;
     terminal.answer = true;
 
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
     Files.write(jar, new byte[] {2});
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
 
     assertEquals(2, terminal.questions.size(), terminal.questions.toString());
   }
@@ -391,10 +393,10 @@ class BuildResolutionCliTest {
     terminal.interactive = true;
     terminal.answer = true;
 
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
     Files.writeString(plugin, "class Conventions { init { Runtime.getRuntime() } }\n",
         StandardCharsets.UTF_8);
-    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
 
     assertEquals(2, terminal.questions.size(), terminal.questions.toString());
   }
@@ -411,6 +413,133 @@ class BuildResolutionCliTest {
     List<String> lines = Files.readAllLines(elsewhere.resolve("cache/build-approvals.txt"));
     assertEquals(1, lines.size(), lines.toString());
     assertTrue(lines.get(0).matches("[0-9a-f]{64}"), lines.toString());
+  }
+
+  // ------------------------------------------------- the classpath cache (#201)
+
+  @Test
+  void aSecondRunUsesTheCachedClasspath() throws IOException {
+    maven();
+
+    run("--resolve", "build", "--print-workspace");
+    Run second = run("--resolve", "build", "--print-workspace");
+
+    assertEquals(1, tool.commands.size(), tool.commands.toString());
+    assertTrue(reportsClasspathEntries(second, 2), second.output());
+    assertTrue(second.output().contains("from the cache"), second.output());
+  }
+
+  @Test
+  void aChangedPomRunsTheBuildAgain() throws IOException {
+    maven();
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(repo.resolve("pom.xml"), "<!-- a new dependency -->\n",
+        StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+  }
+
+  /** The cached classpath points into the local repository; a purged jar makes it stale. */
+  @Test
+  void aCachedEntryThatNoLongerExistsRunsTheBuildAgain() throws IOException {
+    maven();
+
+    run("--resolve", "build", "--print-workspace");
+    Files.delete(dependencyB);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+  }
+
+  @Test
+  void refreshCacheRunsTheBuildAndRewritesTheEntry() throws IOException {
+    maven();
+
+    run("--resolve", "build", "--print-workspace");
+    tool.classpath = dependencyA.toString();
+    run("--resolve", "build", "--refresh-cache", "--print-workspace");
+    Run third = run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+    assertTrue(reportsClasspathEntries(third, 1), third.output());
+  }
+
+  @Test
+  void noCacheNeitherReadsNorWrites() throws IOException {
+    maven();
+
+    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--no-cache", "--print-workspace");
+    Files.writeString(repo.resolve("pom.xml"), "<!-- changed -->\n",
+        StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+    run("--resolve", "build", "--no-cache", "--print-workspace");
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(4, tool.commands.size(), tool.commands.toString());
+  }
+
+  /** A Maven module may be named like build output; its pom still decides its classpath. */
+  @Test
+  void aChangedPomInAModuleNamedTargetRunsTheBuildAgain() throws IOException {
+    maven();
+    Path module = Files.createDirectories(repo.resolve("target"));
+    Files.writeString(module.resolve("pom.xml"), "<project/>\n", StandardCharsets.UTF_8);
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(module.resolve("pom.xml"), "<project><dependencies/></project>\n",
+        StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+  }
+
+  /** A convention plugin in an included build can add dependencies to every project. */
+  @Test
+  void aChangedConventionPluginRunsTheBuildAgain() throws IOException {
+    gradle();
+    Path logic = Files.createDirectories(repo.resolve("build-logic"));
+    Files.writeString(logic.resolve("settings.gradle.kts"), "", StandardCharsets.UTF_8);
+    Path plugin = logic.resolve("src/main/kotlin/Conventions.kt");
+    Files.createDirectories(plugin.getParent());
+    Files.writeString(plugin, "class Conventions\n", StandardCharsets.UTF_8);
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(plugin, "class Conventions { val guava = 1 }\n", StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+  }
+
+  /** A build served from the cache runs nothing, so there is nothing to ask about. */
+  @Test
+  void aCachedBuildIsNotAskedAbout() throws IOException {
+    maven();
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    // Any change asks again for a build that runs; a source edit leaves the cache valid.
+    Files.writeString(repo.resolve("src/main/java/app/App.java"), "package app; class App {}\n",
+        StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(1, terminal.questions.size(), terminal.questions.toString());
+    assertEquals(1, tool.commands.size(), tool.commands.toString());
+  }
+
+  /** The repository must not be able to plant a classpath: a cache inside it is not used. */
+  @Test
+  void aCacheDirectoryInsideTheRepositoryIsNotUsed() throws IOException {
+    maven();
+    cacheDir = repo.resolve(".codekoll-cache");
+
+    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+    assertFalse(Files.exists(repo.resolve(".codekoll-cache/classpath")));
   }
 
   /** Repository-supplied text reaches the terminal; control characters must not act on it. */

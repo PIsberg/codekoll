@@ -187,8 +187,23 @@ Gradle runs as `gradle -q --no-daemon --offline --project-cache-dir <tmp> --init
 `.gradle` directory written into the repository. The build's entries come first on a unit's
 classpath, followed by what discovery found and then `--classpath`. Every outcome is a line on
 stderr prefixed `workspace: resolve:`, also shown by `--print-workspace`. **Not implemented
-yet:** the classpath cache with `--no-cache`/`--refresh-cache`, and `--module-classpath`, so
-every `--resolve build` run invokes the build tool.
+yet:** `--module-classpath` (#202).
+
+**Classpath cache (#201), with these specifics.** One entry per build root rather than per unit,
+since one run resolves a whole build: `<cache>/classpath/<repo-hash>/<build-hash>.txt`, where
+`<cache>` is `${XDG_CACHE_HOME:-~/.cache}/codekoll`. The key is a SHA-256 of the build
+definitions' *content* rather than their mtime+size (a checkout or a copy changes mtimes without
+changing the build): poms, Gradle scripts and properties, version catalogs, everything under
+`.mvn/`, `gradle/` and `buildSrc/`, and every file of a nested Gradle build with its own
+settings file (a `build-logic` convention plugin can add dependencies); a directory named like
+build output is skipped only next to a build file and when it holds none itself. The executable
+and `--resolve-online` are part of the key, and an entry whose jars no longer all exist is a miss.
+Only a run that exits 0 is written. A build served from the cache runs nothing, so it is not asked
+about at the §4.3 prompt; a line says how many builds came from the cache (`--verbose` names
+them). `--no-cache` neither reads nor writes, `--refresh-cache` runs every build and rewrites its
+entry. A cache directory inside the repository is never used, so a repository cannot plant a
+classpath. Not in the key: a parent pom outside the build root, and Maven or Gradle settings in the
+user's home; `--refresh-cache` after changing those.
 
 ### 4.3 Trust — mandatory
 

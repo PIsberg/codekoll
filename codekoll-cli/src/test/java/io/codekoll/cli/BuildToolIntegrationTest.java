@@ -58,7 +58,10 @@ class BuildToolIntegrationTest {
     String[] all = Stream.concat(Stream.of(args), Stream.of("--min-attribution", "100",
         "--repo", repo.toString(), "--output", work.resolve("out.txt").toString(),
         repo.toString())).toArray(String[]::new);
-    CommandLine command = new CommandLine(new Main());
+    // A cache of its own: the real tools run here, and their classpath must not land in the
+    // user cache of whoever runs the tests.
+    CommandLine command = new CommandLine(
+        new Main(new SystemProcessRunner(), new ConsoleConfirmation(), work.resolve("cache")));
     command.setErr(new PrintWriter(new StringWriter(), true));
     return command.execute(all);
   }

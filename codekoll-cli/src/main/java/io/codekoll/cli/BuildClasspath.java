@@ -233,8 +233,17 @@ final class BuildClasspath {
    * short. A plan the budget no longer covers is not started.
    */
   Workspace apply(Workspace workspace, List<Plan> plans, Duration timeout) {
+    return apply(workspace, plans, Map.of(), timeout, ClasspathCache.none());
+  }
+
+  /**
+   * Runs {@code plans} and merges what they resolved with {@code cached}, the classpaths already
+   * taken from {@code cache}; a run that exits 0 is written to it.
+   */
+  Workspace apply(Workspace workspace, List<Plan> plans, Map<Path, List<Path>> cached,
+      Duration timeout, ClasspathCache cache) {
     List<String> diagnostics = new ArrayList<>(workspace.diagnostics());
-    Map<Path, List<Path>> byModule = new HashMap<>();
+    Map<Path, List<Path>> byModule = new HashMap<>(cached);
     long deadline = System.nanoTime() + timeout.toNanos();
     try {
       for (int i = 0; i < plans.size(); i++) {
@@ -247,7 +256,7 @@ final class BuildClasspath {
         }
         // The first plan gets the whole budget exactly, so a one-build repository sees the
         // timeout it asked for.
-        runOne(plan, i == 0 ? timeout : left, byModule, diagnostics);
+        runOne(plan, i == 0 ? timeout : left, byModule, diagnostics, cache);
       }
     } finally {
       plans.forEach(BuildClasspath::discard);
@@ -256,7 +265,7 @@ final class BuildClasspath {
   }
 
   private void runOne(Plan plan, Duration timeout,
-      Map<Path, List<Path>> byModule, List<String> diagnostics) {
+      Map<Path, List<Path>> byModule, List<String> diagnostics, ClasspathCache cache) {
     try {
       ProcessRunner.Outcome outcome = runner.run(plan.command(), plan.directory(), timeout);
       if (outcome.timedOut()) {
@@ -270,6 +279,8 @@ final class BuildClasspath {
             + (found.isEmpty() ? "); falling back to discover for its units"
                 : "); using the classpath of the modules it did resolve")
             + ". Last output: " + oneLine(outcome.output()));
+      } else {
+        cache.write(plan, found);
       }
       byModule.putAll(found);
     } catch (IOException e) {
@@ -279,7 +290,7 @@ final class BuildClasspath {
   }
 
   /** Short enough to read in a list of twenty builds; --verbose prints the full commands. */
-  private static String where(Plan plan) {
+  static String where(Plan plan) {
     return plan.buildSystem().label() + " in " + plan.directory();
   }
 
@@ -374,7 +385,7 @@ final class BuildClasspath {
    * One spelling per directory: the build tool reports canonical paths, discovery may hold a
    * short or differently cased one (Windows temp directories are both).
    */
-  private static Path key(Path dir) {
+  static Path key(Path dir) {
     try {
       return dir.toRealPath();
     } catch (IOException e) {

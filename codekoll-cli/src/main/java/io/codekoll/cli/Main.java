@@ -29,9 +29,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
@@ -94,6 +96,14 @@ public final class Main implements Callable<Integer> {
   @Option(names = "--resolve-timeout", paramLabel = "<dur>",
       description = "Bound on the whole build-tool resolution, e.g. 120s or 2m (default: 120s).")
   private @Nullable String resolveTimeout;
+
+  @Option(names = "--no-cache",
+      description = "Neither read nor write the build classpath cache.")
+  private boolean noCache;
+
+  @Option(names = "--refresh-cache",
+      description = "Run the build even when its classpath is cached, and cache the new result.")
+  private boolean refreshCache;
 
   @Option(names = "--yes",
       description = "Run the build tool without asking first, even in an interactive terminal.")
@@ -405,6 +415,27 @@ public final class Main implements Callable<Integer> {
           + "; nothing to run, falling back to discover");
       return withDiagnostics(workspace, diagnostics);
     }
+    ClasspathCache cache = noCache ? ClasspathCache.none()
+        : new ClasspathCache(cacheDir, workspace.repoRoot(), !refreshCache);
+    Map<Path, List<Path>> cached = new HashMap<>();
+    List<BuildClasspath.Plan> toRun = new ArrayList<>();
+    for (BuildClasspath.Plan plan : plans) {
+      Optional<Map<Path, List<Path>>> hit = cache.read(plan);
+      if (hit.isPresent()) {
+        cached.putAll(hit.get());
+        BuildClasspath.discard(plan);
+        if (verbose) {
+          diagnostics.add("resolve: " + BuildClasspath.where(plan) + ": classpath from the cache");
+        }
+      } else {
+        toRun.add(plan);
+      }
+    }
+    if (toRun.size() < plans.size()) {
+      diagnostics.add("resolve: classpath of " + (plans.size() - toRun.size()) + " of " + plans.size()
+          + " build(s) from the cache; --refresh-cache runs them again");
+    }
+    plans = toRun;
     BuildApprovals approvals = new BuildApprovals(cacheDir, workspace.repoRoot());
     boolean allApproved = plans.stream()
         .allMatch(p -> approvals.approved(p.directory(), p.executable()));
@@ -429,7 +460,7 @@ public final class Main implements Callable<Integer> {
           + p.directory()));
     }
     return new BuildClasspath(processRunner).apply(withDiagnostics(workspace, diagnostics), plans,
-        timeout);
+        cached, timeout, cache);
   }
 
   /**

@@ -284,8 +284,11 @@ The milestone that decides whether type-aware rules actually work on someone els
       implementation; the 4 green ones asserted that no process starts, which already held).
       **Except** the output metadata: JSON and SARIF carry no run metadata for any setting yet
       (§7.3); the mode, command and outcome are on stderr and in `--print-workspace`.
-- [ ] Classpath cache keyed by build-file mtime+size under the user cache dir; `--no-cache`,
-      `--refresh-cache`.
+- [x] Classpath cache under the user cache dir; `--no-cache`, `--refresh-cache`. **Done in
+      #201, tests first** (`BuildResolutionCliTest`: hit, miss on a touched pom, on a pom in a
+      module named `target`, on a convention plugin, on a purged jar; refresh, bypass, no prompt
+      on a hit, no cache inside the repository). **Deviation:** keyed by a SHA-256 of the build
+      definitions' content per build root, not mtime+size per unit (CLI-SPEC §4.2).
 - [ ] `--classpath` appends rather than replaces; `--module-classpath <unit>=<cp>` per unit.
       (The first half holds since Milestone 11; `--module-classpath` is not implemented.)
 - [x] Resolution tests split into a hermetic default suite and a real-tool suite. **Deviation:**
