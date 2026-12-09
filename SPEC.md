@@ -246,7 +246,7 @@ Listed in implementation order (easiest → hardest). "Needs types" = requires a
 ### 5.1 CK-EMPTY-CATCH — Silent exception swallower
 - **Detect:** every `CatchTree` whose block contains zero statements (comments don't count — they aren't in the AST).
 - **Exemptions (false-positive control):**
-  - Caught exception variable named `ignored`/`ignore`/`expected` (established convention).
+  - Caught exception variable named as unused on purpose: `_`, `ignore`, `expected`, or a name starting with `ignored` or `unused` (one list shared with `CK-UNUSED-LOCAL`).
   - Caught type is `InterruptedException` **only if** the block re-interrupts — otherwise still flagged (an empty `InterruptedException` catch is its own classic bug).
 - **Message:** "Empty catch block swallows `PaymentException`. Log it, rethrow it, or rename the variable to `ignored` if intentional."
 
@@ -592,7 +592,7 @@ because another class may use it. No rule defaults to ERROR.
 |---|---|---|
 | `CK-DEAD-BRANCH` | W | An `if` whose condition is built only from literals and is false (the then-statement is dead), or is true with an else (the else-statement is dead); a `?:` with such a condition (the dead arm). *(Exempt: named constants such as `static final boolean DEBUG`, method calls, strings, `do { } while (false)`, switches, empty methods.)* |
 | `CK-UNREACHABLE` | W | In a block or switch case, an `if` without else whose literal condition is true and whose then-statement cannot complete normally (`return`, `throw`, `break`, `continue`, `yield`): the next statement is unreachable. *(Exempt: named-constant conditions.)* |
-| `CK-UNUSED-LOCAL` | I | A local variable never read, or assigned but never read; compound assignments and `++`/`--` count as reads. *(Exempt: enhanced-for variables, the unnamed variable `_`, annotated locals, names starting with `ignored` or `unused`; parameters, catch and lambda parameters, try-with-resources variables and pattern bindings are never considered.)* |
+| `CK-UNUSED-LOCAL` | I | A local variable never read, or assigned but never read; compound assignments and `++`/`--` count as reads. *(Exempt: enhanced-for variables, the unnamed variable `_`, annotated locals, the names `ignore` and `expected`, names starting with `ignored` or `unused` (one list shared with `CK-EMPTY-CATCH`); parameters, catch and lambda parameters, try-with-resources variables and pattern bindings are never considered.)* |
 | `CK-UNUSED-PRIVATE` | I | A private method or field that nothing in the compilation unit reads; a field only assigned is "written but never read". *(Exempt: constructors and nested types; any annotation on the member; fields of annotated types such as Lombok or JPA classes; the serialization members; a name equal to a string literal in the unit; a method named like an annotated method of the same type; record-component fields; uses from lambdas and method references count.)* |
 
 ---

@@ -96,8 +96,9 @@ Fires on a `VariableTree` whose element kind is `LOCAL_VARIABLE` and that `Reads
 anchored at the declaration; the message says "never used" or "assigned but never read".
 Parameters, lambda and catch parameters, try-with-resources variables and pattern bindings have
 other element kinds and are never considered. Exempt, each with a negative fixture (Principle
-III): enhanced-for variables, the unnamed variable `_`, a local carrying any annotation, and a name
-that is or starts with `ignored` or `unused`.
+III): enhanced-for variables, the unnamed variable `_`, a local carrying any annotation, the names
+`ignore` and `expected`, and a name that is or starts with `ignored` or `unused` (one list,
+`rules.support.IntentionallyUnused`, shared with CK-EMPTY-CATCH since #113).
 
 ### CK-UNUSED-PRIVATE (FR-003, FR-004, FR-009, FR-011)
 
