@@ -104,6 +104,12 @@
               <transformers>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                   <mainClass>io.codekoll.cli.Main</mainClass>
+                  <!-- What the version option and the SARIF driver version read
+                       (Package.getImplementationVersion); without it both say dev. -->
+                  <manifestEntries>
+                    <Implementation-Title>codekoll</Implementation-Title>
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
               </transformers>
