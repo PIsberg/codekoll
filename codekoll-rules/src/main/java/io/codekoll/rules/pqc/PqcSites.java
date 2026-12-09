@@ -330,8 +330,14 @@ final class PqcSites {
       "JwtRsaSsaPssPublicKeyVerify");
   /** Tink's subtle ECIES KEMs: beside ML-KEM in one method they are the hybrid's classical half. */
   private static final List<String> TINK_SUBTLE_KEMS = List.of("EciesHkdfSenderKem", "EciesHkdfRecipientKem");
+  /**
+   * Classes whose constants name a Tink algorithm. {@code HpkeKem} and the {@code Jwt*Algorithm} enums are
+   * Tink's protos (1.24, javap); {@code Algorithm} is nested in each {@code Jwt*Parameters}. A constant
+   * counts only when the field resolves into Tink's packages.
+   */
   private static final List<String> TINK_CONSTANT_OWNERS = List.of("PredefinedSignatureParameters",
-      "SignatureKeyTemplates", "PredefinedHybridParameters", "HybridKeyTemplates", "KemId");
+      "SignatureKeyTemplates", "PredefinedHybridParameters", "HybridKeyTemplates", "KemId", "HpkeKem",
+      "JwtEcdsaAlgorithm", "JwtRsaSsaPkcs1Algorithm", "JwtRsaSsaPssAlgorithm", "Algorithm");
   private static final List<RequestType> TINK_TYPES = List.of(RequestType.TINK_SIGNATURE,
       RequestType.TINK_JWT_SIGNATURE, RequestType.TINK_HYBRID);
 
