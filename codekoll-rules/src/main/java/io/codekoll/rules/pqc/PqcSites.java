@@ -389,6 +389,8 @@ final class PqcSites {
   private static final List<String> PGP_KEY_PACKETS = List.of("PublicKeyPacket", "PublicSubkeyPacket");
   /** PGPContentVerifierBuilderProvider and its Jca and Bc implementations: {@code get(keyAlgorithm, hash)}. */
   private static final String PGP_VERIFIER_PROVIDER = "PGPContentVerifierBuilderProvider";
+  /** Jca/BcPGPKeyConverter: the only bcpg 1.87 classes declaring getPGPPublicKey(int, ...) (javap). */
+  private static final String PGP_KEY_CONVERTER = "PGPKeyConverter";
   private static final String BC_PACKAGE = "org.bouncycastle.";
   private static final String PGP_ALGORITHM_TAGS = "PublicKeyAlgorithmTags";
   /** PublicKeyAlgorithmTags values (Bouncy Castle 1.87, javap -constants), by the tag name the catalog lists. */
@@ -801,9 +803,6 @@ final class PqcSites {
         library = matchOpenPgpCall(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
-        library = matchOpenPgpIdCall(path, call, factory, ctx);
-      }
-      if (library.isEmpty()) {
         library = matchKexSetting(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
@@ -813,10 +812,13 @@ final class PqcSites {
         return library;
       }
     }
-    // SSHD's methods qualified or bare: statically imported, or inherited by a provider subclass.
+    // SSHD's and OpenPGP's methods qualified or bare: statically imported, or inherited by a subclass.
     ExpressionTree methodSelect = call.getMethodSelect();
     if (methodSelect instanceof MemberSelectTree || methodSelect instanceof IdentifierTree) {
-      Optional<Request> sshd = matchSshdKexList(path, call, methodSelect, ctx);
+      Optional<Request> sshd = matchOpenPgpIdCall(path, call, methodSelect, ctx);
+      if (sshd.isEmpty()) {
+        sshd = matchSshdKexList(path, call, methodSelect, ctx);
+      }
       if (sshd.isEmpty()) {
         sshd = matchSshdSignatureList(path, call, methodSelect, ctx);
       }
@@ -1484,8 +1486,8 @@ final class PqcSites {
    * builder: Bouncy Castle OpenPGP methods that take an algorithm id, matched like the constructors.
    */
   private static Optional<Request> matchOpenPgpIdCall(TreePath path, MethodInvocationTree call,
-      MemberSelectTree select, RuleContext ctx) {
-    Name method = select.getIdentifier();
+      ExpressionTree select, RuleContext ctx) {
+    Name method = selectedName(select);
     boolean verifier = method.contentEquals("get") && call.getArguments().size() == 2;
     boolean signer = verifier || method.contentEquals("pgpContentSignerBuilder");
     if (!signer && !method.contentEquals("getPGPPublicKey") || call.getArguments().isEmpty()) {
@@ -1495,6 +1497,7 @@ final class PqcSites {
     return element != null && element.getEnclosingElement() instanceof TypeElement owner
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
             && (!verifier || owner.getSimpleName().toString().endsWith(PGP_VERIFIER_PROVIDER))
+            && (signer || owner.getSimpleName().toString().endsWith(PGP_KEY_CONVERTER))
         ? openPgpId(path, call, call.getArguments(), signer, ctx)
         : Optional.empty();
   }

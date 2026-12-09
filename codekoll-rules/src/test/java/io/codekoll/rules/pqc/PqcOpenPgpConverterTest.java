@@ -214,6 +214,45 @@ class PqcOpenPgpConverterTest {
         """);
   }
 
+  /**
+   * The same methods called bare: {@code getPGPPublicKey(...)} inside a JcaPGPKeyConverter subclass,
+   * and a statically imported or inherited {@code get} of a verifier provider. javac resolves the bare
+   * name to Bouncy Castle's method, so the owner check still applies.
+   */
+  @Test
+  void readsBareCallsOfTheIdMethods() {
+    assertTagged("org.bouncycastle.openpgp.operator.jcajce.T6", """
+        package org.bouncycastle.openpgp.operator.jcajce;
+        import java.security.PublicKey;
+        import java.util.Date;
+        class T6 {
+          interface PublicKeyAlgorithmTags { int ECDH = 18; int ECDSA = 19; }
+          static class JcaPGPKeyConverter {
+            Object getPGPPublicKey(int algorithm, PublicKey key, Date date) { return null; }
+          }
+          static class MyConverter extends JcaPGPKeyConverter {
+            Object wrap(PublicKey key) {
+              return getPGPPublicKey(PublicKeyAlgorithmTags.ECDH, key, null); // kex
+            }
+          }
+          static class JcaPGPContentVerifierBuilderProvider {
+            Object get(int keyAlgorithm, int hashAlgorithm) { return null; }
+          }
+          static class MyProvider extends JcaPGPContentVerifierBuilderProvider {
+            Object verifier() {
+              return get(PublicKeyAlgorithmTags.ECDSA, 8); // sig
+            }
+          }
+          static class Unrelated {
+            Object getPGPPublicKey(int algorithm, PublicKey key, Date date) { return null; }
+            Object use(PublicKey key) {
+              return getPGPPublicKey(PublicKeyAlgorithmTags.ECDH, key, null);
+            }
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {
