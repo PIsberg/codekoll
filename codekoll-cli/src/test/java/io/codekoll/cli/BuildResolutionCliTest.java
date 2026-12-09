@@ -348,6 +348,39 @@ class BuildResolutionCliTest {
     assertEquals(2, terminal.questions.size(), terminal.questions.toString());
   }
 
+  /** A script applied from build/ runs as part of the build, though the directory is named like output. */
+  @Test
+  void aChangedScriptInsideBuildDirectoryIsAskedAbout() throws IOException {
+    gradle();
+    Path applied = Files.createDirectories(repo.resolve("build")).resolve("applied.gradle");
+    Files.writeString(applied, "println 'a'\n", StandardCharsets.UTF_8);
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(applied, "println 'b'\n", StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, terminal.questions.size(), terminal.questions.toString());
+  }
+
+  /** A pom can load plugins from a file:// repository inside the repository; its jars are build code. */
+  @Test
+  void aChangedJarInAnInRepositoryMavenRepoIsAskedAbout() throws IOException {
+    maven();
+    Path jar = Files.createDirectories(repo.resolve("repo/com/example/plugin/1"))
+        .resolve("plugin-1.jar");
+    Files.write(jar, new byte[] {1});
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    Files.write(jar, new byte[] {2});
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, terminal.questions.size(), terminal.questions.toString());
+  }
+
   /** Gradle compiles and runs an included build's plugin code; changing it is a new build. */
   @Test
   void aChangedGradleConventionPluginIsAskedAbout() throws IOException {
