@@ -1670,7 +1670,12 @@ final class PqcSites {
       for (ExpressionTree argument : arguments) {
         @Nullable String value = constantString(new TreePath(path, argument), ctx);
         if (value == null) {
-          return Optional.empty();
+          Optional<List<String>> listed = soleConstantList(path, arguments, ctx);
+          if (listed.isEmpty()) {
+            return Optional.empty();
+          }
+          entries.addAll(listed.get());
+          break;
         }
         if (arguments.size() == 1) {
           entries.addAll(Arrays.asList(value.split(",", -1)));
@@ -1700,6 +1705,35 @@ final class PqcSites {
   }
 
   /**
+   * The elements of a call's only argument when it is {@code List.of(...)} or {@code Arrays.asList(...)}
+   * of constants, in order: the Collection overloads of SSHD's list methods, which resolve each element
+   * as one name without splitting it on ','. Empty for anything else, a non-constant element included.
+   */
+  private static Optional<List<String>> soleConstantList(TreePath path,
+      List<? extends ExpressionTree> arguments, RuleContext ctx) {
+    if (arguments.size() != 1 || !(arguments.get(0) instanceof MethodInvocationTree factory)) {
+      return Optional.empty();
+    }
+    TreePath factoryPath = new TreePath(path, factory);
+    @Nullable Element method = ctx.trees().getElement(factoryPath);
+    if (method == null || !(method.getEnclosingElement() instanceof TypeElement owner)
+        || !(owner.getQualifiedName().contentEquals("java.util.List") && method.getSimpleName().contentEquals("of")
+            || owner.getQualifiedName().contentEquals("java.util.Arrays")
+                && method.getSimpleName().contentEquals("asList"))) {
+      return Optional.empty();
+    }
+    List<String> values = new ArrayList<>();
+    for (ExpressionTree element : factory.getArguments()) {
+      @Nullable String value = constantString(new TreePath(factoryPath, element), ctx);
+      if (value == null) {
+        return Optional.empty();
+      }
+      values.add(value);
+    }
+    return Optional.of(values);
+  }
+
+  /**
    * {@code BuiltinSignatures.parseSignatureList("ssh-ed25519,rsa-sha2-512")}, the names as separate
    * constant arguments, or the same string given to
    * {@code SshConfigFileReader.configureSignatures(manager, "...", lenient, ignoreUnsupported)} or a
@@ -1720,7 +1754,12 @@ final class PqcSites {
       for (ExpressionTree argument : arguments) {
         @Nullable String value = constantString(new TreePath(path, argument), ctx);
         if (value == null) {
-          return Optional.empty();
+          Optional<List<String>> listed = soleConstantList(path, arguments, ctx);
+          if (listed.isEmpty()) {
+            return Optional.empty();
+          }
+          entries.addAll(listed.get());
+          break;
         }
         entries.addAll(arguments.size() == 1 ? Arrays.asList(value.split(",", -1)) : List.of(value));
       }
@@ -1734,12 +1773,17 @@ final class PqcSites {
       }
       entries.addAll(Arrays.asList(value.split(",", -1)));
     } else if (method.contentEquals("setSignatureFactoriesNames") && !arguments.isEmpty()) {
-      // One name per argument; the Collection overload has no constant to read.
+      // One name per argument, or per element of a constant Collection.
       owner = SSHD_SIGNATURE_MANAGER;
       for (ExpressionTree argument : arguments) {
         @Nullable String value = constantString(new TreePath(path, argument), ctx);
         if (value == null) {
-          return Optional.empty();
+          Optional<List<String>> listed = soleConstantList(path, arguments, ctx);
+          if (listed.isEmpty()) {
+            return Optional.empty();
+          }
+          entries.addAll(listed.get());
+          break;
         }
         entries.add(value);
       }

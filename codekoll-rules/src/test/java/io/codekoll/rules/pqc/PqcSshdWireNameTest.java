@@ -164,6 +164,50 @@ class PqcSshdWireNameTest {
         """);
   }
 
+  /**
+   * The {@code Collection<String>} overloads of {@code parseSignatureList}, {@code parseDHFactoriesList}
+   * and {@code setSignatureFactoriesNames} resolve each element as one name, with no split on ','
+   * (2.20.1, javap -c), given here as {@code List.of(...)} or {@code Arrays.asList(...)} of constants.
+   */
+  @Test
+  void reportsConstantCollectionsOfNames() {
+    assertTagged("org.apache.sshd.common.T3", """
+        package org.apache.sshd.common;
+        import java.util.Arrays;
+        import java.util.Collection;
+        import java.util.List;
+        class T3 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+            static Object parseDHFactoriesList(Collection<String> names) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static Object parseSignatureList(Collection<String> names) { return null; }
+          }
+          interface SignatureFactoriesManager {
+            default void setSignatureFactoriesNames(String... names) {}
+            default void setSignatureFactoriesNames(Collection<String> names) {}
+          }
+          void signatures(SignatureFactoriesManager manager, List<String> fromConfig, String name) {
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519", "rsa-sha2-512")); // sig
+            manager.setSignatureFactoriesNames(Arrays.asList("ecdsa-sha2-nistp256")); // sig
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519,rsa-sha2-512"));
+            BuiltinSignatures.parseSignatureList(List.of("ssh-ed25519", name));
+            BuiltinSignatures.parseSignatureList(fromConfig);
+          }
+          void kex1() {
+            BuiltinDHFactories.parseDHFactoriesList(List.of("curve25519-sha256", "mlkem768x25519-sha256")); // kex
+          }
+          void kex2() {
+            BuiltinDHFactories.parseDHFactoriesList(List.of("mlkem768x25519-sha256", "curve25519-sha256"));
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {
