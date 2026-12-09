@@ -206,8 +206,14 @@ Only a run that exits 0 is written. A build served from the cache runs nothing, 
 about at the §4.3 prompt; a line says how many builds came from the cache (`--verbose` names
 them). `--no-cache` neither reads nor writes, `--refresh-cache` runs every build and rewrites its
 entry. A cache directory inside the repository is never used, so a repository cannot plant a
-classpath. Not in the key: a parent pom outside the build root, and Maven or Gradle settings in the
-user's home; `--refresh-cache` after changing those.
+classpath. Since #206 the key also holds every parent pom outside the build root that a pom
+inside it reaches through `<parent><relativePath>` (default `../pom.xml`; an empty
+`<relativePath/>` is not followed, since Maven then takes the parent from a repository), and the
+user-level settings of the build's tool: `~/.m2/settings.xml` for Maven; `gradle.properties`,
+`init.gradle(.kts)` and every file in `init.d/` under `$GRADLE_USER_HOME` (else `~/.gradle`)
+for Gradle. A file created or deleted there counts as a change. Still not in the key: the Maven
+installation's own `conf/settings.xml` and environment variables such as `MAVEN_ARGS`; use
+`--refresh-cache` after changing those.
 
 ### 4.3 Trust — mandatory
 

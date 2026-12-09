@@ -28,6 +28,14 @@
     <Method name="read"/>
     <Bug pattern="XXE_DOCUMENT"/>
   </Match>
+  <!-- The same for ClasspathCache.parentPom(), which reads <parent><relativePath> to key the
+       classpath cache (#206) with a DocumentBuilder from its own secureBuilder(), hardened
+       identically. Asserted by ClasspathCacheTest#anExternalEntityInAPomIsNotExpanded. -->
+  <Match>
+    <Class name="io.codekoll.cli.ClasspathCache"/>
+    <Method name="parentPom"/>
+    <Bug pattern="XXE_DOCUMENT"/>
+  </Match>
 
   <!-- ResolveMode.parse() folds case with Locale.ROOT and then matches a closed set of four
        literals, throwing on anything else. No case-folded string reaches a security decision:

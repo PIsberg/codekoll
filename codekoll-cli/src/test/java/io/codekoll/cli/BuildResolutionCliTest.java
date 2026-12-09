@@ -39,6 +39,7 @@ class BuildResolutionCliTest {
   private final FakeBuildTool tool = new FakeBuildTool();
   private final FakeTerminal terminal = new FakeTerminal();
   private Path cacheDir;
+  private Path userHome;
   private Path dependencyA;
   private Path dependencyB;
 
@@ -61,6 +62,7 @@ class BuildResolutionCliTest {
     dependencyB = Files.createDirectories(elsewhere.resolve("deps/b"));
     tool.classpath = dependencyA + File.pathSeparator + dependencyB;
     cacheDir = elsewhere.resolve("cache");
+    userHome = Files.createDirectories(elsewhere.resolve("home"));
   }
 
   private void maven() throws IOException {
@@ -88,7 +90,7 @@ class BuildResolutionCliTest {
     List<String> all = new ArrayList<>(List.of(args));
     all.addAll(List.of("--repo", repo.toString(), "--output", file.toString(), repo.toString()));
     StringWriter err = new StringWriter();
-    CommandLine command = new CommandLine(new Main(tool, terminal, cacheDir));
+    CommandLine command = new CommandLine(new Main(tool, terminal, cacheDir, userHome));
     command.setErr(new PrintWriter(err, true));
     int code = command.execute(all.toArray(String[]::new));
     return new Run(code, Files.exists(file) ? Files.readString(file) : "", err.toString());
@@ -573,6 +575,19 @@ class BuildResolutionCliTest {
   }
 
   /** A build served from the cache runs nothing, so there is nothing to ask about. */
+  @Test
+  void aChangedMavenSettingsInTheUserHomeRunsTheBuildAgain() throws IOException {
+    maven();
+    userHome = Files.createDirectories(elsewhere.resolve("home"));
+    run("--resolve", "build");
+    Files.createDirectories(userHome.resolve(".m2"));
+    Files.writeString(userHome.resolve(".m2/settings.xml"), "<settings/>", StandardCharsets.UTF_8);
+
+    run("--resolve", "build");
+
+    assertEquals(2, tool.commands.size(), tool.commands.toString());
+  }
+
   @Test
   void aCachedBuildIsNotAskedAbout() throws IOException {
     maven();

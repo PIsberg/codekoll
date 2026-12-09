@@ -1,6 +1,8 @@
 package io.codekoll.cli;
 
+import io.codekoll.workspace.BuildSystem;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -14,11 +16,20 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import org.jspecify.annotations.Nullable;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
 
 /**
  * The classpath a build root's Maven or Gradle run produced (CLI-SPEC §4.2, #201), so the next
@@ -30,7 +41,8 @@ import org.jspecify.annotations.Nullable;
  * {@code .mvn/}, {@code gradle/} and {@code buildSrc/}, and every file of a nested Gradle build with
  * its own settings file, such as a {@code build-logic} convention plugin; a directory named like
  * build output is skipped only next to a build file and when it holds none itself),
- * the executable and the online flag are the same, and every cached entry still exists, so a jar
+ * the executable and the online flag are the same, the parent poms reached outside the root and the
+ * user-level Maven or Gradle settings are unchanged (#206), and every cached entry still exists, so a jar
  * purged from the local repository makes it stale. Only a run that exited 0 is written. A cache
  * directory inside the repository is never used: the repository must not be able to plant a
  * classpath.
@@ -46,19 +58,33 @@ final class ClasspathCache {
       "settings.gradle", "settings.gradle.kts");
   private static final Set<String> BUILD_DIRS = Set.of(".mvn", "gradle", "buildSrc");
 
+  /** A chain longer than this is a cycle or a mistake; Maven itself rejects a cycle. */
+  private static final int MAX_PARENT_HOPS = 32;
+
   private final @Nullable Path directory;
   private final boolean read;
+  private final List<Path> mavenUserFiles;
+  private final List<Path> gradleUserFiles;
+  private final @Nullable Path gradleInitDir;
 
   /**
    * @param cacheDir the user cache directory, or null for none
    * @param read false for {@code --refresh-cache}: entries are written but not used
+   * @param userHome where {@code .m2/settings.xml} is read from
+   * @param gradleUserHome {@code $GRADLE_USER_HOME}, else {@code ~/.gradle}: its
+   *     {@code gradle.properties} and init scripts apply to every Gradle build on the machine
    */
-  ClasspathCache(@Nullable Path cacheDir, Path repoRoot, boolean read) {
+  ClasspathCache(@Nullable Path cacheDir, Path repoRoot, boolean read, Path userHome,
+      Path gradleUserHome) {
     Path root = real(repoRoot);
     this.directory = cacheDir == null || insideOf(cacheDir, root)
         ? null
         : cacheDir.resolve("classpath").resolve(sha256(root.toString()).substring(0, 16));
     this.read = read;
+    this.mavenUserFiles = List.of(userHome.resolve(".m2").resolve("settings.xml"));
+    this.gradleUserFiles = List.of(gradleUserHome.resolve("gradle.properties"),
+        gradleUserHome.resolve("init.gradle"), gradleUserHome.resolve("init.gradle.kts"));
+    this.gradleInitDir = gradleUserHome.resolve("init.d");
   }
 
   /** A cache that reads and writes nothing ({@code --no-cache}). */
@@ -69,6 +95,9 @@ final class ClasspathCache {
   private ClasspathCache() {
     this.directory = null;
     this.read = false;
+    this.mavenUserFiles = List.of();
+    this.gradleUserFiles = List.of();
+    this.gradleInitDir = null;
   }
 
   /** The cached classpath of each module the plan's build resolved, when still valid. */
@@ -140,9 +169,12 @@ final class ClasspathCache {
         : directory.resolve(sha256(plan.buildSystem() + "\0" + real(plan.directory())) + ".txt");
   }
 
-  /** The executable, the online flag and the build definitions under the plan's build root. */
-  private static Optional<String> fingerprint(BuildClasspath.Plan plan) {
-    Path root = plan.directory();
+  /**
+   * The executable, the online flag, the build definitions under the plan's build root, the parent
+   * poms they reach outside it, and the user-level settings of the plan's build tool.
+   */
+  private Optional<String> fingerprint(BuildClasspath.Plan plan) {
+    Path root = plan.directory().toAbsolutePath().normalize();
     List<Path> files = new ArrayList<>();
     try {
       List<Path> includedBuilds = new ArrayList<>();
@@ -183,10 +215,110 @@ final class ClasspathCache {
         field(sha, root.relativize(path).toString().getBytes(StandardCharsets.UTF_8));
         field(sha, digest().digest(Files.readAllBytes(path)));
       }
+      List<Path> outside = new ArrayList<>(outsideParents(root, files));
+      outside.addAll(userFiles(plan.buildSystem()));
+      for (Path path : outside) {
+        field(sha, path.toString().getBytes(StandardCharsets.UTF_8));
+        field(sha, Files.isRegularFile(path) ? digest().digest(Files.readAllBytes(path))
+            : new byte[0]);
+      }
       return Optional.of(HexFormat.of().formatHex(sha.digest()));
     } catch (IOException e) {
       return Optional.empty();
     }
+  }
+
+  /** The user-level files of the plan's build tool, present or not, in a stable order. */
+  private List<Path> userFiles(BuildSystem buildSystem) throws IOException {
+    if (buildSystem == BuildSystem.MAVEN) {
+      return mavenUserFiles;
+    }
+    if (buildSystem != BuildSystem.GRADLE) {
+      return List.of();
+    }
+    List<Path> all = new ArrayList<>(gradleUserFiles);
+    if (gradleInitDir != null && Files.isDirectory(gradleInitDir)) {
+      try (Stream<Path> scripts = Files.list(gradleInitDir)) {
+        scripts.filter(Files::isRegularFile).sorted().forEach(all::add);
+      }
+    }
+    return all;
+  }
+
+  /**
+   * Parent poms outside the build root, reached from any pom inside it through
+   * {@code <parent><relativePath>} (default {@code ../pom.xml}; an empty one means the parent comes
+   * from a repository). A parent inside the root is already hashed, but is followed, since it can
+   * point outside in turn.
+   */
+  private static Set<Path> outsideParents(Path root, List<Path> files) {
+    Set<Path> outside = new LinkedHashSet<>();
+    for (Path file : files) {
+      Path name = file.getFileName();
+      if (name == null || !"pom.xml".equals(name.toString())) {
+        continue;
+      }
+      Path current = file;
+      for (int hop = 0; hop < MAX_PARENT_HOPS; hop++) {
+        Optional<Path> parent = parentPom(current);
+        if (parent.isEmpty() || !parent.get().startsWith(root) && !outside.add(parent.get())) {
+          break;
+        }
+        current = parent.get();
+      }
+    }
+    return outside;
+  }
+
+  private static Optional<Path> parentPom(Path pom) {
+    Path dir = pom.getParent();
+    if (dir == null) {
+      return Optional.empty();
+    }
+    try (InputStream in = Files.newInputStream(pom)) {
+      Element parent = child(secureBuilder().parse(in).getDocumentElement(), "parent");
+      if (parent == null) {
+        return Optional.empty();
+      }
+      Element relative = child(parent, "relativePath");
+      String path = relative == null ? "../pom.xml" : relative.getTextContent().strip();
+      if (path.isEmpty()) {
+        return Optional.empty();
+      }
+      Path target = dir.resolve(path).normalize();
+      if (Files.isDirectory(target)) {
+        target = target.resolve("pom.xml");
+      }
+      return Files.isRegularFile(target) ? Optional.of(target) : Optional.empty();
+    } catch (IOException | SAXException | ParserConfigurationException | InvalidPathException e) {
+      // Maven fails on such a pom too; the in-root content hash already covers the pom itself.
+      return Optional.empty();
+    }
+  }
+
+  private static @Nullable Element child(Element element, String name) {
+    NodeList children = element.getChildNodes();
+    for (int i = 0; i < children.getLength(); i++) {
+      if (children.item(i) instanceof Element e && name.equals(e.getLocalName() == null
+          ? e.getTagName() : e.getLocalName())) {
+        return e;
+      }
+    }
+    return null;
+  }
+
+  /** The same hardening as the workspace module's pom reader: no DTDs, no external entities. */
+  private static DocumentBuilder secureBuilder() throws ParserConfigurationException {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+    factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+    factory.setXIncludeAware(false);
+    factory.setExpandEntityReferences(false);
+    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+    factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+    return factory.newDocumentBuilder();
   }
 
   private static boolean holdsBuildFile(@Nullable Path dir) {

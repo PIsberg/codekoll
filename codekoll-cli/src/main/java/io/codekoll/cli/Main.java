@@ -188,6 +188,7 @@ public final class Main implements Callable<Integer> {
   private final ProcessRunner processRunner;
   private final Confirmation confirmation;
   private final @Nullable Path cacheDir;
+  private final Path userHome;
 
   /** The real thing: processes, the console, and the user's cache directory. */
   public Main() {
@@ -196,9 +197,22 @@ public final class Main implements Callable<Integer> {
 
   /** Tests swap the build tool and the terminal; nothing else differs. */
   Main(ProcessRunner processRunner, Confirmation confirmation, @Nullable Path cacheDir) {
+    this(processRunner, confirmation, cacheDir, Path.of(System.getProperty("user.home")));
+  }
+
+  /** And the home directory whose Maven and Gradle settings key the classpath cache. */
+  Main(ProcessRunner processRunner, Confirmation confirmation, @Nullable Path cacheDir,
+      Path userHome) {
     this.processRunner = processRunner;
     this.confirmation = confirmation;
     this.cacheDir = cacheDir;
+    this.userHome = userHome;
+  }
+
+  /** {@code $GRADLE_USER_HOME}, else {@code ~/.gradle}, as Gradle itself resolves it. */
+  private Path gradleUserHome() {
+    String env = System.getenv("GRADLE_USER_HOME");
+    return env == null || env.isBlank() ? userHome.resolve(".gradle") : Path.of(env);
   }
 
   // The CLI is the one component allowed to write to stdout/stderr (ArchUnit-enforced);
@@ -434,7 +448,8 @@ public final class Main implements Callable<Integer> {
       return withDiagnostics(workspace, diagnostics);
     }
     ClasspathCache cache = noCache ? ClasspathCache.none()
-        : new ClasspathCache(cacheDir, workspace.repoRoot(), !refreshCache);
+        : new ClasspathCache(cacheDir, workspace.repoRoot(), !refreshCache, userHome,
+            gradleUserHome());
     Map<Path, List<Path>> cached = new HashMap<>();
     List<BuildClasspath.Plan> toRun = new ArrayList<>();
     for (BuildClasspath.Plan plan : plans) {
