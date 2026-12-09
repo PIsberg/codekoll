@@ -1767,7 +1767,15 @@ final class PqcSites {
     } else if (parent.getLeaf() instanceof NewArrayTree array && array.getInitializers() != null) {
       elements = array.getInitializers();
     } else {
-      return List.of();
+      Optional<List<TreePath>> added = addedInOrder(path, ctx);
+      if (added.isEmpty()) {
+        return List.of();
+      }
+      List<Request> listed = new ArrayList<>();
+      for (TreePath element : added.get()) {
+        match(element, ctx).filter(request -> request.type() == type).ifPresent(listed::add);
+      }
+      return listed.size() == added.get().size() ? listed : List.of();
     }
     if (!elements.contains(path.getLeaf())) {
       return List.of();
@@ -1779,6 +1787,88 @@ final class PqcSites {
           .ifPresent(listed::add);
     }
     return listed;
+  }
+
+  /**
+   * The entries of a local list built with {@code kex.add(C)} or {@code kex.add(DH2KEX.apply(C))},
+   * in source order, when {@code path} is one of them (#150); empty unless every entry is in view:
+   * the list is a local started empty ({@code new ArrayList<>()}, or with a capacity), and every
+   * other use passes it to a setter. An {@code addAll}, an insert at an index, a use as anything
+   * else, or a declaration outside the method could put another entry first.
+   */
+  private static Optional<List<TreePath>> addedInOrder(TreePath path, RuleContext ctx) {
+    @Nullable TreePath addCall = path.getParentPath();
+    if (addCall != null && addCall.getLeaf() instanceof MethodInvocationTree wrapper
+        && !isSingleAdd(wrapper) && wrapper.getArguments().size() == 1
+        && wrapper.getArguments().get(0).equals(path.getLeaf())) {
+      addCall = addCall.getParentPath();
+    }
+    if (addCall == null || !(addCall.getLeaf() instanceof MethodInvocationTree add) || !isSingleAdd(add)
+        || !(add.getMethodSelect() instanceof MemberSelectTree select)
+        || !(select.getExpression() instanceof IdentifierTree)
+        || !(ctx.trees().getElement(new TreePath(new TreePath(addCall, select), select.getExpression()))
+            instanceof VariableElement list)
+        || list.getKind() != ElementKind.LOCAL_VARIABLE) {
+      return Optional.empty();
+    }
+    TreePath method = addCall;
+    while (method != null && !(method.getLeaf() instanceof MethodTree)) {
+      method = method.getParentPath();
+    }
+    if (method == null) {
+      return Optional.empty();
+    }
+    List<TreePath> entries = new ArrayList<>();
+    boolean[] inView = {true, false};
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree node, Void unused) {
+        if (list.equals(ctx.trees().getElement(getCurrentPath()))) {
+          inView[1] = node.getInitializer() instanceof NewClassTree created
+              && (created.getArguments().isEmpty() || created.getArguments().size() == 1
+                  && created.getArguments().get(0) instanceof LiteralTree);
+        }
+        return super.visitVariable(node, unused);
+      }
+
+      @Override
+      public Void visitIdentifier(IdentifierTree node, Void unused) {
+        TreePath use = getCurrentPath();
+        if (inView[0] && list.equals(ctx.trees().getElement(use))) {
+          inView[0] = listUse(use, entries);
+        }
+        return super.visitIdentifier(node, unused);
+      }
+    }.scan(method, null);
+    return inView[0] && inView[1] ? Optional.of(entries) : Optional.empty();
+  }
+
+  /**
+   * One use of an {@code add()}-built list: {@code list.add(entry)}, whose entry (or the single
+   * argument of the call wrapping it) is collected; or an argument of a {@code set...} call.
+   */
+  private static boolean listUse(TreePath use, List<TreePath> entries) {
+    TreePath parent = use.getParentPath();
+    if (parent.getLeaf() instanceof MemberSelectTree member
+        && parent.getParentPath().getLeaf() instanceof MethodInvocationTree call
+        && call.getMethodSelect().equals(member) && isSingleAdd(call)) {
+      TreePath entry = new TreePath(parent.getParentPath(), call.getArguments().get(0));
+      if (entry.getLeaf() instanceof MethodInvocationTree wrapper && wrapper.getArguments().size() == 1) {
+        entry = new TreePath(entry, wrapper.getArguments().get(0));
+      }
+      entries.add(entry);
+      return true;
+    }
+    if (!(parent.getLeaf() instanceof MethodInvocationTree call) || !call.getArguments().contains(use.getLeaf())) {
+      return false;
+    }
+    @Nullable Name name = methodName(call);
+    return name != null && name.toString().startsWith("set");
+  }
+
+  private static boolean isSingleAdd(MethodInvocationTree call) {
+    return call.getArguments().size() == 1 && call.getMethodSelect() instanceof MemberSelectTree select
+        && select.getIdentifier().contentEquals("add");
   }
 
   /** The tree of the first entry with a vulnerable name; the list is non-empty and has one. */
