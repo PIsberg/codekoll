@@ -42,7 +42,8 @@ import org.xml.sax.SAXException;
  * its own settings file, such as a {@code build-logic} convention plugin; a directory named like
  * build output is skipped only next to a build file and when it holds none itself),
  * the executable and the online flag are the same, the parent poms reached outside the root and the
- * user-level Maven or Gradle settings are unchanged (#206), and every cached entry still exists, so a jar
+ * user-level Maven or Gradle settings are unchanged (#206), the Maven installation's settings and
+ * the build tool's environment variables are unchanged (#207), and every cached entry still exists, so a jar
  * purged from the local repository makes it stale. Only a run that exited 0 is written. A cache
  * directory inside the repository is never used: the repository must not be able to plant a
  * classpath.
@@ -66,6 +67,18 @@ final class ClasspathCache {
   private final List<Path> mavenUserFiles;
   private final List<Path> gradleUserFiles;
   private final @Nullable Path gradleInitDir;
+  private final Map<String, String> env;
+
+  /**
+   * Variables that change what Maven resolves: extra arguments and JVM options can set
+   * {@code -Dmaven.repo.local}, profiles or offline mode, and the JDK can activate profiles.
+   */
+  private static final List<String> MAVEN_ENV =
+      List.of("MAVEN_ARGS", "MAVEN_OPTS", "JAVA_HOME", "JAVA_TOOL_OPTIONS");
+  /** The same for Gradle; {@code ORG_GRADLE_PROJECT_<name>} sets project property {@code name}. */
+  private static final List<String> GRADLE_ENV =
+      List.of("GRADLE_OPTS", "JAVA_OPTS", "JAVA_HOME", "JAVA_TOOL_OPTIONS");
+  private static final String GRADLE_PROJECT_PREFIX = "ORG_GRADLE_PROJECT_";
 
   /**
    * @param cacheDir the user cache directory, or null for none
@@ -73,9 +86,12 @@ final class ClasspathCache {
    * @param userHome where {@code .m2/settings.xml} is read from
    * @param gradleUserHome {@code $GRADLE_USER_HOME}, else {@code ~/.gradle}: its
    *     {@code gradle.properties} and init scripts apply to every Gradle build on the machine
+   * @param env the environment the build inherits; only the variables in {@link #MAVEN_ENV} and
+   *     {@link #GRADLE_ENV} (and {@code ORG_GRADLE_PROJECT_*}) are keyed on
    */
   ClasspathCache(@Nullable Path cacheDir, Path repoRoot, boolean read, Path userHome,
-      Path gradleUserHome) {
+      Path gradleUserHome, Map<String, String> env) {
+    this.env = Map.copyOf(env);
     Path root = real(repoRoot);
     this.directory = cacheDir == null || insideOf(cacheDir, root)
         ? null
@@ -93,6 +109,7 @@ final class ClasspathCache {
   }
 
   private ClasspathCache() {
+    this.env = Map.of();
     this.directory = null;
     this.read = false;
     this.mavenUserFiles = List.of();
@@ -217,15 +234,58 @@ final class ClasspathCache {
       }
       List<Path> outside = new ArrayList<>(outsideParents(root, files));
       outside.addAll(userFiles(plan.buildSystem()));
+      installSettings(plan).ifPresent(outside::add);
       for (Path path : outside) {
         field(sha, path.toString().getBytes(StandardCharsets.UTF_8));
         field(sha, Files.isRegularFile(path) ? digest().digest(Files.readAllBytes(path))
             : new byte[0]);
       }
+      for (String variable : environment(plan.buildSystem())) {
+        field(sha, variable.getBytes(StandardCharsets.UTF_8));
+      }
       return Optional.of(HexFormat.of().formatHex(sha.digest()));
     } catch (IOException e) {
       return Optional.empty();
     }
+  }
+
+  /**
+   * {@code <install>/conf/settings.xml} of the Maven installation the plan runs ({@code bin/mvn}'s
+   * real path, so a {@code current} link resolves to the version it points at): edited or upgraded
+   * in place, it changes mirrors and profiles under the same executable path. Empty for Gradle and
+   * for an executable that is not a path to an installation, such as a bare {@code mvn}.
+   */
+  private static Optional<Path> installSettings(BuildClasspath.Plan plan) {
+    if (plan.buildSystem() != BuildSystem.MAVEN) {
+      return Optional.empty();
+    }
+    try {
+      Path executable = Path.of(plan.executable());
+      if (!executable.isAbsolute() || !Files.isRegularFile(executable)) {
+        return Optional.empty();
+      }
+      Path bin = executable.toRealPath().getParent();
+      Path install = bin == null ? null : bin.getParent();
+      return install == null ? Optional.empty()
+          : Optional.of(install.resolve("conf").resolve("settings.xml"));
+    } catch (IOException | InvalidPathException e) {
+      return Optional.empty();
+    }
+  }
+
+  /** {@code NAME=value} of each keyed variable that is set, sorted. */
+  private List<String> environment(BuildSystem buildSystem) {
+    List<String> names = buildSystem == BuildSystem.MAVEN ? MAVEN_ENV
+        : buildSystem == BuildSystem.GRADLE ? GRADLE_ENV : List.of();
+    List<String> keyed = new ArrayList<>();
+    env.forEach((name, value) -> {
+      if (names.contains(name)
+          || buildSystem == BuildSystem.GRADLE && name.startsWith(GRADLE_PROJECT_PREFIX)) {
+        keyed.add(name + "=" + value);
+      }
+    });
+    keyed.sort(null);
+    return keyed;
   }
 
   /** The user-level files of the plan's build tool, present or not, in a stable order. */

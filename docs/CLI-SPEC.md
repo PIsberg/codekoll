@@ -211,9 +211,14 @@ inside it reaches through `<parent><relativePath>` (default `../pom.xml`; an emp
 `<relativePath/>` is not followed, since Maven then takes the parent from a repository), and the
 user-level settings of the build's tool: `~/.m2/settings.xml` for Maven; `gradle.properties`,
 `init.gradle(.kts)` and every file in `init.d/` under `$GRADLE_USER_HOME` (else `~/.gradle`)
-for Gradle. A file created or deleted there counts as a change. Still not in the key: the Maven
-installation's own `conf/settings.xml` and environment variables such as `MAVEN_ARGS`; use
-`--refresh-cache` after changing those.
+for Gradle. A file created or deleted there counts as a change. Since #207 it also holds the
+Maven installation's own `conf/settings.xml` (next to the real path of `bin/mvn`, so an
+upgrade behind a `current` link is a change too; not found for a bare `mvn` or a wrapper) and
+the variables the build inherits that change resolution: `MAVEN_ARGS`, `MAVEN_OPTS`,
+`JAVA_HOME` and `JAVA_TOOL_OPTIONS` for Maven; `GRADLE_OPTS`, `JAVA_OPTS`, `JAVA_HOME`,
+`JAVA_TOOL_OPTIONS` and every `ORG_GRADLE_PROJECT_*` for Gradle. Other variables are not keyed,
+so a changing `PWD` does not defeat the cache; use `--refresh-cache` after changing one that
+matters.
 
 ### 4.3 Trust — mandatory
 

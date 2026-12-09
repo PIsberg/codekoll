@@ -449,7 +449,7 @@ public final class Main implements Callable<Integer> {
     }
     ClasspathCache cache = noCache ? ClasspathCache.none()
         : new ClasspathCache(cacheDir, workspace.repoRoot(), !refreshCache, userHome,
-            gradleUserHome());
+            gradleUserHome(), System.getenv());
     Map<Path, List<Path>> cached = new HashMap<>();
     List<BuildClasspath.Plan> toRun = new ArrayList<>();
     for (BuildClasspath.Plan plan : plans) {
