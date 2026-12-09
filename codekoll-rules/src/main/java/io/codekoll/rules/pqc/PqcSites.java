@@ -410,6 +410,27 @@ final class PqcSites {
       "Util.primaryKey", "Ed25519", "Util.signingKey", "Ed25519", "Util.encryptionKey", "X25519",
       "PGPKeyPairGenerator.generatePrimaryKey", "Ed25519", "PGPKeyPairGenerator.generateSigningSubkey", "Ed25519",
       "PGPKeyPairGenerator.generateEncryptionSubkey", "X25519");
+  /** Where PGPainless declares KeyType and KeyRingTemplates (1.7.8 and 2.0.5, javap). */
+  private static final String PGPAINLESS_PACKAGE = "org.pgpainless.key.generation.";
+  /** Prefix of a PGPainless site's written name, which PqcGuidance reads to add PGPainless's options. */
+  static final String PGPAINLESS = "PGPainless ";
+  /**
+   * The OpenPGP catalog name each PGPainless key factory generates, by declaring class and method
+   * (javap, pgpainless-core 2.0.5 and 1.7.8; javap -c for the templates). Every key PGPainless can
+   * generate is classical. The ring templates generate a signing primary key and an encryption subkey,
+   * read like Bouncy Castle's whole-key templates: rsaKeyRing and simpleRsaKeyRing as compositeRSAKey,
+   * simpleEcKeyRing and modernKeyRing (Ed25519 with X25519) as ed25519x25519Key.
+   */
+  private static final Map<String, String> PGPAINLESS_KEYS = Map.ofEntries(
+      Map.entry("KeyType.RSA", "RSA_GENERAL"), Map.entry("KeyType.ECDH", "ECDH"),
+      Map.entry("KeyType.ECDSA", "ECDSA"), Map.entry("KeyType.EDDSA_LEGACY", "EDDSA_LEGACY"),
+      Map.entry("KeyType.XDH_LEGACY", "X25519"), Map.entry("KeyType.X25519", "X25519"),
+      Map.entry("KeyType.X448", "X448"), Map.entry("KeyType.Ed25519", "Ed25519"),
+      Map.entry("KeyType.Ed448", "Ed448"),
+      Map.entry("KeyRingTemplates.rsaKeyRing", "compositeRSAKey"),
+      Map.entry("KeyRingTemplates.simpleRsaKeyRing", "compositeRSAKey"),
+      Map.entry("KeyRingTemplates.simpleEcKeyRing", "ed25519x25519Key"),
+      Map.entry("KeyRingTemplates.modernKeyRing", "ed25519x25519Key"));
   /** Jca/BcPGPKeyConverter: the only bcpg 1.87 classes declaring getPGPPublicKey(int, ...) (javap). */
   private static final String PGP_KEY_CONVERTER = "PGPKeyConverter";
   private static final String BC_PACKAGE = "org.bouncycastle.";
@@ -846,6 +867,9 @@ final class PqcSites {
       Optional<Request> library = matchTinkCall(path, call, factory, ctx);
       if (library.isEmpty()) {
         library = matchOpenPgpCall(path, call, factory, ctx);
+      }
+      if (library.isEmpty()) {
+        library = matchPgpainlessCall(path, call, factory, ctx);
       }
       if (library.isEmpty()) {
         library = matchKexSetting(path, call, factory, ctx);
@@ -1791,6 +1815,29 @@ final class PqcSites {
             && owner.getQualifiedName().toString().startsWith(BC_OPENPGP_PACKAGE)
         ? Optional.of(new Request(call, RequestType.OPENPGP, List.of(new Named(name, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code KeyType.ECDSA(curve)}, {@code templates.modernKeyRing("alice")}: a PGPainless key factory,
+   * owned by PGPainless's KeyType (or the Kotlin Companion that mirrors it) or KeyRingTemplates. The
+   * site keeps PGPainless's spelling; the catalog sees the OpenPGP name it generates.
+   */
+  private static Optional<Request> matchPgpainlessCall(TreePath path, MethodInvocationTree call,
+      MemberSelectTree select, RuleContext ctx) {
+    if (!(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement method)
+        || !(method.getEnclosingElement() instanceof TypeElement owner)
+        || !owner.getQualifiedName().toString().startsWith(PGPAINLESS_PACKAGE)) {
+      return Optional.empty();
+    }
+    TypeElement declaring = owner.getSimpleName().contentEquals("Companion")
+        && owner.getEnclosingElement() instanceof TypeElement outer ? outer : owner;
+    String site = declaring.getSimpleName() + "." + method.getSimpleName();
+    @Nullable String generated = PGPAINLESS_KEYS.get(site);
+    if (generated == null) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classify(RequestType.OPENPGP, generated)
+        .map(found -> new Request(call, RequestType.OPENPGP, List.of(new Named(PGPAINLESS + site, found))));
   }
 
   /**

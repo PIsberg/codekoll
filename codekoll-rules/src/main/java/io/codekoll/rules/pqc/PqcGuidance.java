@@ -181,7 +181,11 @@ final class PqcGuidance {
   /** Advice for a quantum-vulnerable OpenPGP algorithm choice, by its role. */
   static String openPgp(List<String> names, Role role) {
     String written = String.join(", ", names);
-    String support = " Bouncy Castle generates the post-quantum algorithms only for version 6 keys (it "
+    String pgpainless = names.stream().anyMatch(name -> name.startsWith(PqcSites.PGPAINLESS))
+        ? " PGPainless 2.0.5 has no post-quantum KeyType or key ring template: build such a key with "
+            + "PGPainless._buildKey(), which returns Bouncy Castle's OpenPGPKeyGenerator."
+        : "";
+    String support = pgpainless + " Bouncy Castle generates the post-quantum algorithms only for version 6 keys (it "
         + "cites RFC 9980, 3.5); only generateMLKEM768X25519KeyPair() may also add a subkey to a version 4 "
         + "key. Correspondents' OpenPGP software must support these algorithms before they can read or "
         + "verify what you produce.";
