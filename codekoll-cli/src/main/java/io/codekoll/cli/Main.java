@@ -32,7 +32,6 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import org.jspecify.annotations.Nullable;
@@ -406,16 +405,17 @@ public final class Main implements Callable<Integer> {
           + "; nothing to run, falling back to discover");
       return withDiagnostics(workspace, diagnostics);
     }
-    BuildApprovals approvals = new BuildApprovals(cacheDir);
+    BuildApprovals approvals = new BuildApprovals(cacheDir, workspace.repoRoot());
     boolean allApproved = plans.stream()
         .allMatch(p -> approvals.approved(p.directory(), p.executable()));
     if (!yes && confirmation.interactive() && !allApproved) {
       StringBuilder question = new StringBuilder(256)
-          .append("codekoll is about to run the build tool of ").append(workspace.repoRoot())
+          .append("codekoll is about to run the build tool of ")
+          .append(printable(workspace.repoRoot().toString()))
           .append(", which executes code from that repository:").append(System.lineSeparator());
       for (BuildClasspath.Plan plan : plans) {
-        question.append("  in ").append(plan.directory()).append(": ")
-            .append(plan.commandLine()).append(System.lineSeparator());
+        question.append("  in ").append(printable(plan.directory().toString())).append(": ")
+            .append(printable(plan.commandLine())).append(System.lineSeparator());
       }
       if (!confirmation.confirm(question.append("Run it? [y/N] ").toString())) {
         plans.forEach(BuildClasspath::discard);
@@ -430,6 +430,20 @@ public final class Main implements Callable<Integer> {
     }
     return new BuildClasspath(processRunner).apply(withDiagnostics(workspace, diagnostics), plans,
         timeout);
+  }
+
+  /**
+   * Repository-supplied text (directory names, wrapper paths) made safe to print in the
+   * confirmation: every C0 and C1 control character, ESC and CR included, becomes {@code ?}, so a
+   * directory name cannot clear the screen or rewrite the command line the user is approving.
+   */
+  static String printable(String text) {
+    StringBuilder sb = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      sb.append(c < 0x20 || (c >= 0x7f && c <= 0x9f) ? '?' : c);
+    }
+    return sb.toString();
   }
 
   private static Workspace withDiagnostics(Workspace workspace, List<String> diagnostics) {

@@ -17,7 +17,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
@@ -238,7 +237,8 @@ final class BuildClasspath {
     Map<Path, List<Path>> byModule = new HashMap<>();
     long deadline = System.nanoTime() + timeout.toNanos();
     try {
-      for (Plan plan : plans) {
+      for (int i = 0; i < plans.size(); i++) {
+        Plan plan = plans.get(i);
         Duration left = Duration.ofNanos(deadline - System.nanoTime());
         if (left.isNegative() || left.isZero()) {
           diagnostics.add("resolve: no time left in the " + timeout.toSeconds()
@@ -247,7 +247,7 @@ final class BuildClasspath {
         }
         // The first plan gets the whole budget exactly, so a one-build repository sees the
         // timeout it asked for.
-        runOne(plan, plan == plans.get(0) ? timeout : left, byModule, diagnostics);
+        runOne(plan, i == 0 ? timeout : left, byModule, diagnostics);
       }
     } finally {
       plans.forEach(BuildClasspath::discard);

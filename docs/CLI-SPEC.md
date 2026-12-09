@@ -210,8 +210,11 @@ codekoll must not do it by surprise. Therefore:
 
 **Implemented (#125)**, except the JSON/SARIF run metadata, which does not exist for any setting
 yet (§7.3). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
-keyed by build directory and executable, so a wrapper script that appears later is asked about
-again; one question lists every build the run would start. A no falls back to `discover`. An explicit `--resolve discover` or `none` wins over
+keyed by the build directory's real path, the executable, and a SHA-256 over every file in the
+repository that decides what the build runs (poms, Gradle scripts and properties, version
+catalogs, wrapper scripts, `.mvn/`, `gradle/`, `buildSrc/`), so a pulled change to any of them
+asks again; one question lists every build the run would start, with control characters in
+repository paths shown as `?` so a directory name cannot rewrite what the user approves. A no falls back to `discover`. An explicit `--resolve discover` or `none` wins over
 `--allow-build-execution`; a `--config` file the user names counts as the user's own config.
 Tests: `BuildResolutionCliTest` (every way a process is not started, with a recording fake in
 place of the build tool) and `BuildToolIntegrationTest` (real Maven and Gradle).

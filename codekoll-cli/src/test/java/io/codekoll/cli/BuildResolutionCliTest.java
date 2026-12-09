@@ -312,6 +312,34 @@ class BuildResolutionCliTest {
     assertTrue(reportsClasspathEntries(second, 2), second.output());
   }
 
+  /** A yes covers the build as it was shown; a pulled change to what it runs is asked about. */
+  @Test
+  void anApprovalIsAskedAgainWhenTheBuildFilesChange() throws IOException {
+    maven();
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(repo.resolve("pom.xml"), Files.readString(repo.resolve("pom.xml"))
+        + "<!-- a plugin arrives with git pull -->\n", StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+    Files.createDirectories(repo.resolve(".mvn"));
+    Files.writeString(repo.resolve(".mvn/maven.config"), "-Dx=y\n", StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(3, terminal.questions.size(), terminal.questions.toString());
+  }
+
+  /** Repository-supplied text reaches the terminal; control characters must not act on it. */
+  @Test
+  void theQuestionCarriesNoTerminalControlCharacters() {
+    String shown = Main.printable("dir\u001b[2J\u001b]0;title\u0007\rcmd\u009b31m\u007fend");
+
+    assertTrue(shown.chars().noneMatch(c -> c < 0x20 || (c >= 0x7f && c <= 0x9f)), shown);
+    assertTrue(shown.startsWith("dir") && shown.endsWith("end"), shown);
+  }
+
   @Test
   void yesSkipsTheQuestion() throws IOException {
     maven();
