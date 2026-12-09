@@ -90,6 +90,50 @@ class PqcOpenPgpConverterTest {
     }
   }
 
+  /**
+   * The same ids written as integer literals (PublicKeyAlgorithmTags 1.87, javap -constants: 1 RSA_GENERAL,
+   * 18 ECDH, 19 ECDSA, 22 EDDSA_LEGACY, 27 Ed25519, 35 MLKEM768_X25519). The algorithm is the last of the
+   * leading int arguments, since a key version can come first ({@code (6, 27, pair, date)}); a signer
+   * builder's is the first, before the hash. A version literal 3 is not RSA_SIGN.
+   */
+  @Test
+  void readsIntegerLiteralIds() {
+    assertTagged("org.bouncycastle.openpgp.operator.jcajce.T2", """
+        package org.bouncycastle.openpgp.operator.jcajce;
+        import java.security.KeyPair;
+        import java.security.PublicKey;
+        import java.util.Date;
+        class T2 {
+          static class JcaPGPKeyPair {
+            JcaPGPKeyPair(int algorithm, KeyPair pair, Date date) {}
+            JcaPGPKeyPair(int version, int algorithm, KeyPair pair, Date date) {}
+          }
+          static class JcaPGPKeyConverter {
+            Object getPGPPublicKey(int algorithm, PublicKey key, Date date) { return null; }
+            Object getPGPPublicKey(int version, int algorithm, PublicKey key, Date date) { return null; }
+          }
+          static class JcaPGPContentSignerBuilder {
+            JcaPGPContentSignerBuilder(int keyAlgorithm, int hashAlgorithm) {}
+          }
+          void pairs(KeyPair pair, Date date) {
+            new JcaPGPKeyPair(1, pair, date); // km
+            new JcaPGPKeyPair(6, 27, pair, date); // sig
+            new JcaPGPKeyPair(3, 35, pair, date);
+          }
+          void converters(JcaPGPKeyConverter converter, PublicKey key, int algorithm) throws Exception {
+            converter.getPGPPublicKey(18, key, null); // kex
+            converter.getPGPPublicKey(4, 19, key, null); // sig
+            converter.getPGPPublicKey(99, key, null);
+            converter.getPGPPublicKey(algorithm, key, null);
+          }
+          void signers() {
+            new JcaPGPContentSignerBuilder(22, 8); // sig
+            new JcaPGPContentSignerBuilder(30, 8);
+          }
+        }
+        """);
+  }
+
   /** The same names outside Bouncy Castle are somebody else's. */
   @Test
   void ignoresTheSameNamesOutsideBouncyCastle() {

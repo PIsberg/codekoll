@@ -44,6 +44,7 @@ import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import org.jspecify.annotations.Nullable;
 
@@ -385,6 +386,15 @@ final class PqcSites {
   private static final String BC_OPENPGP_PACKAGE = "org.bouncycastle.openpgp.";
   private static final String BC_PACKAGE = "org.bouncycastle.";
   private static final String PGP_ALGORITHM_TAGS = "PublicKeyAlgorithmTags";
+  /** PublicKeyAlgorithmTags values (Bouncy Castle 1.87, javap -constants), by the tag name the catalog lists. */
+  private static final Map<Integer, String> PGP_ALGORITHM_IDS = Map.ofEntries(
+      Map.entry(1, "RSA_GENERAL"), Map.entry(2, "RSA_ENCRYPT"), Map.entry(3, "RSA_SIGN"),
+      Map.entry(16, "ELGAMAL_ENCRYPT"), Map.entry(17, "DSA"), Map.entry(18, "ECDH"), Map.entry(19, "ECDSA"),
+      Map.entry(20, "ELGAMAL_GENERAL"), Map.entry(21, "DIFFIE_HELLMAN"), Map.entry(22, "EDDSA_LEGACY"),
+      Map.entry(25, "X25519"), Map.entry(26, "X448"), Map.entry(27, "Ed25519"), Map.entry(28, "Ed448"),
+      Map.entry(30, "MLDSA65_Ed25519"), Map.entry(31, "MLDSA87_Ed448"), Map.entry(32, "SLHDSA_SHAKE_128s"),
+      Map.entry(33, "SLHDSA_SHAKE_128f"), Map.entry(34, "SLHDSA_SHAKE_256s"), Map.entry(35, "MLKEM768_X25519"),
+      Map.entry(36, "MLKEM1024_X448"));
   /** Signer builders: their first algorithm id is the signing key's, so the use is a signature. */
   private static final List<String> PGP_SIGNER_BUILDERS =
       List.of("JcaPGPContentSignerBuilder", "BcPGPContentSignerBuilder");
@@ -1491,21 +1501,50 @@ final class PqcSites {
         continue;
       }
       String id = fieldName(idPath.getLeaf());
-      Optional<Classification> classification = PqcCatalog.classify(RequestType.OPENPGP, id);
-      if (classification.isPresent() && isPgpAlgorithmId(idPath, ctx)) {
-        Classification verdict = classification.get();
-        if (signer && verdict instanceof Vulnerable v) {
-          // A signer signs: a dual-use id is a signature here, an encryption-only id a mistake that
-          // fails at run time, not this rule's business.
-          if (v.role() == Role.KEY_ESTABLISHMENT) {
-            return Optional.empty();
-          }
-          verdict = new Vulnerable(v.family(), Role.SIGNATURE, v.canonicalName());
-        }
-        return Optional.of(new Request(site, RequestType.OPENPGP, List.of(new Named(id, verdict))));
+      if (PqcCatalog.classify(RequestType.OPENPGP, id).isPresent() && isPgpAlgorithmId(idPath, ctx)) {
+        return openPgpId(site, id, signer);
       }
     }
-    return Optional.empty();
+    @Nullable String literal = pgpLiteralId(path, arguments, signer, ctx);
+    return literal == null ? Optional.empty() : openPgpId(site, literal, signer);
+  }
+
+  /** An OpenPGP id the site names by its tag name, classified as {@link #openPgpId} does a field. */
+  private static Optional<Request> openPgpId(Tree site, String id, boolean signer) {
+    Optional<Classification> classification = PqcCatalog.classify(RequestType.OPENPGP, id);
+    if (classification.isEmpty()) {
+      return Optional.empty();
+    }
+    Classification verdict = classification.get();
+    if (signer && verdict instanceof Vulnerable v) {
+      // A signer signs: a dual-use id is a signature here, an encryption-only id a mistake that
+      // fails at run time, not this rule's business.
+      if (v.role() == Role.KEY_ESTABLISHMENT) {
+        return Optional.empty();
+      }
+      verdict = new Vulnerable(v.family(), Role.SIGNATURE, v.canonicalName());
+    }
+    return Optional.of(new Request(site, RequestType.OPENPGP, List.of(new Named(id, verdict))));
+  }
+
+  /**
+   * The tag name of an integer literal in the algorithm position: the first argument of a signer
+   * builder ({@code (keyAlgorithm, hashAlgorithm)}), otherwise the last of the leading int arguments,
+   * since the key pair constructors and converters take an optional key version first (1.87, javap).
+   */
+  private static @Nullable String pgpLiteralId(TreePath path, List<? extends ExpressionTree> arguments,
+      boolean signer, RuleContext ctx) {
+    int position = -1;
+    for (int i = 0; i < arguments.size() && (position < 0 || !signer); i++) {
+      if (ctx.trees().getTypeMirror(new TreePath(path, arguments.get(i))).getKind() != TypeKind.INT) {
+        break;
+      }
+      position = i;
+    }
+    return position >= 0 && arguments.get(position) instanceof LiteralTree literal
+            && literal.getValue() instanceof Integer value
+        ? PGP_ALGORITHM_IDS.get(value)
+        : null;
   }
 
   /**
