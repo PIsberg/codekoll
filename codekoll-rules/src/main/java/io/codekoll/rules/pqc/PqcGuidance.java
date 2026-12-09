@@ -271,12 +271,12 @@ final class PqcGuidance {
   }
 
   /**
-   * Advice for {@code BuiltinDHFactories.VALUES} handed on as a list: its order is the enum's, so it
-   * cannot be reordered, only replaced.
+   * Advice for {@code BuiltinDHFactories.VALUES}, {@code values()} or {@code EnumSet.allOf} handed on as
+   * a list, written as {@code label}: its order is the enum's, so it cannot be reordered, only replaced.
    */
-  static String sshdValuesOrder(List<String> ahead, String postQuantum) {
+  static String sshdValuesOrder(String label, List<String> ahead, String postQuantum) {
     String written = String.join(", ", ahead);
-    return "BuiltinDHFactories.VALUES lists every key exchange in declaration order, so " + written
+    return label + " lists every key exchange in declaration order, so " + written
         + (ahead.size() == 1 ? " comes" : " come") + " before the post-quantum key exchange " + postQuantum
         + ": an SSH client takes the first entry of its list that the server also supports, so the key "
         + "exchange stays classical and recorded sessions can be decrypted later. Use "

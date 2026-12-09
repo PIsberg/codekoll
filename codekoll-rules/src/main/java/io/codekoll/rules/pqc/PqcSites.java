@@ -419,6 +419,11 @@ final class PqcSites {
   private static final List<String> SSHD_VALUES_READS =
       List.of("contains", "containsAll", "removeAll", "retainAll", "equals");
   private static final List<String> SSHD_REMOVALS = List.of("remove", "contains", "equals", "indexOf");
+  /** Copies that keep the order of the collection they are given (#150); Set.of does not. */
+  private static final List<String> ORDERED_WRAPPERS = List.of("asList", "of", "copyOf", "unmodifiableList",
+      "unmodifiableCollection", "unmodifiableSet");
+  private static final List<String> ORDERED_WRAPPER_OWNERS = List.of("Arrays", "List", "EnumSet", "Collections",
+      "ImmutableList");
   /** Calls whose result keeps the written order; EnumSet.of and Set.of do not. */
   private static final List<String> ORDERED_LIST_OWNERS = List.of("Arrays", "List", "Stream", "ImmutableList");
   private static final List<String> ORDERED_LIST_FACTORIES = List.of("asList", "of");
@@ -986,6 +991,10 @@ final class PqcSites {
     Optional<Request> sshdFactory = matchSshdSecurityFactory(path, call, ctx);
     if (sshdFactory.isPresent()) {
       return sshdFactory;
+    }
+    Optional<Request> sshdAll = matchSshdAllConstants(path, call, ctx);
+    if (sshdAll.isPresent()) {
+      return sshdAll;
     }
     Optional<Request> tinkHelper = matchTinkKeyHelper(path, call, ctx);
     if (tinkHelper.isPresent()) {
@@ -1585,6 +1594,90 @@ final class PqcSites {
         .map(element -> element.getSimpleName().toString())
         .toList();
     return kexList(site, constants, RequestType.SSH_KEX);
+  }
+
+  /**
+   * {@code BuiltinDHFactories.values()} or {@code EnumSet.allOf(BuiltinDHFactories.class)} handed on as
+   * a list (#150): the same constants as VALUES in the same order (declaration order for values(),
+   * JLS 8.9.3; ordinal order for an EnumSet), built at run time. Judged like VALUES when handed on
+   * directly or through order-keeping wrappers ({@code Arrays.asList}, {@code List.of},
+   * {@code List.copyOf}, {@code EnumSet.copyOf}, {@code Collections.unmodifiable*}); a stream, a
+   * {@code Set.of} copy, a loop or a query chooses nothing this rule can see.
+   */
+  private static Optional<Request> matchSshdAllConstants(TreePath path, MethodInvocationTree call,
+      RuleContext ctx) {
+    if (!isSshdAllConstantsCall(call) || !(call.getMethodSelect() instanceof MemberSelectTree select)) {
+      return Optional.empty();
+    }
+    ExpressionTree typeTree = call.getArguments().isEmpty()
+        ? select.getExpression()
+        : ((MemberSelectTree) call.getArguments().get(0)).getExpression();
+    TreePath typePath = call.getArguments().isEmpty()
+        ? new TreePath(new TreePath(path, select), typeTree)
+        : new TreePath(new TreePath(path, call.getArguments().get(0)), typeTree);
+    if (!call.getArguments().isEmpty()
+        && !(ctx.trees().getElement(new TreePath(path, select)) instanceof ExecutableElement allOf
+            && allOf.getEnclosingElement() instanceof TypeElement enumSet
+            && enumSet.getQualifiedName().contentEquals("java.util.EnumSet"))) {
+      return Optional.empty();
+    }
+    if (!(ctx.trees().getElement(typePath) instanceof TypeElement enumType)
+        || enumType.getKind() != ElementKind.ENUM
+        || !enumType.getSimpleName().contentEquals(SSHD_KEX_OWNER)
+        || !enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      return Optional.empty();
+    }
+    TreePath outer = path;
+    for (TreePath next = orderedWrapper(outer); next != null; next = orderedWrapper(outer)) {
+      outer = next;
+    }
+    if (!isHandedOn(outer) || isStreamFactory(outer)) {
+      return Optional.empty();
+    }
+    List<String> constants = enumType.getEnclosedElements().stream()
+        .filter(element -> element.getKind() == ElementKind.ENUM_CONSTANT)
+        .map(element -> element.getSimpleName().toString())
+        .toList();
+    return kexList(call, constants, RequestType.SSH_KEX);
+  }
+
+  /** {@code X.values()}, or {@code EnumSet.allOf(X.class)} written with a class literal. */
+  private static boolean isSshdAllConstantsCall(MethodInvocationTree call) {
+    if (!(call.getMethodSelect() instanceof MemberSelectTree select)) {
+      return false;
+    }
+    if (call.getArguments().isEmpty()) {
+      return select.getIdentifier().contentEquals("values");
+    }
+    return call.getArguments().size() == 1 && select.getIdentifier().contentEquals("allOf")
+        && call.getArguments().get(0) instanceof MemberSelectTree literal
+        && literal.getIdentifier().contentEquals("class");
+  }
+
+  /** The call that wraps the expression at {@code path} in an order-keeping collection, or null. */
+  private static @Nullable TreePath orderedWrapper(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null && parent.getLeaf() instanceof MethodInvocationTree call
+            && call.getArguments().size() == 1 && call.getArguments().get(0).equals(path.getLeaf())
+            && call.getMethodSelect() instanceof MemberSelectTree select
+            && isOneOf(select.getIdentifier(), ORDERED_WRAPPERS)
+            && isOneOfNullable(simpleNameOf(select.getExpression()), ORDERED_WRAPPER_OWNERS)
+        ? parent
+        : null;
+  }
+
+  /** Whether the expression at {@code path} is the argument of {@code Arrays.stream} or {@code Stream.of}. */
+  private static boolean isStreamFactory(TreePath path) {
+    TreePath parent = path.getParentPath();
+    return parent != null && parent.getLeaf() instanceof MethodInvocationTree call
+        && call.getMethodSelect() instanceof MemberSelectTree select
+        && (select.getIdentifier().contentEquals("stream")
+            || select.getIdentifier().contentEquals("of") && "Stream".equals(nameOrNull(select.getExpression())));
+  }
+
+  private static @Nullable String nameOrNull(ExpressionTree tree) {
+    @Nullable Name name = simpleNameOf(tree);
+    return name == null ? null : name.toString();
   }
 
   /** Whether the expression at {@code path}, past parentheses, is an argument that hands it on. */
@@ -2800,7 +2893,18 @@ final class PqcSites {
   /** Whether {@code tree} is a {@code BuiltinDHFactories.VALUES} site, the only bare SSHD list site. */
   static boolean isSshdValues(Tree tree) {
     return (tree instanceof MemberSelectTree || tree instanceof IdentifierTree)
-        && selectedName((ExpressionTree) tree).contentEquals(SSHD_VALUES);
+            && selectedName((ExpressionTree) tree).contentEquals(SSHD_VALUES)
+        || tree instanceof MethodInvocationTree call && isSshdAllConstantsCall(call);
+  }
+
+  /** How an SSHD list of every constant was written, for its advice. */
+  static String sshdAllConstantsLabel(Tree tree) {
+    if (tree instanceof MethodInvocationTree call) {
+      return call.getArguments().isEmpty()
+          ? SSHD_KEX_OWNER + ".values()"
+          : "EnumSet.allOf(" + SSHD_KEX_OWNER + ".class)";
+    }
+    return SSHD_KEX_OWNER + "." + SSHD_VALUES;
   }
 
   static boolean isSshdKexList(Tree tree) {
