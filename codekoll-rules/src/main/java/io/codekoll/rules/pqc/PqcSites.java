@@ -464,6 +464,17 @@ final class PqcSites {
   /** Simple-name prefix of those classes: BLS12_381BasicScheme, BLS12_381Aggregation, ... */
   private static final String BLS_SCHEME_PREFIX = "BLS12_381";
 
+  /** The BLS12_381 primitives BLS is assembled from (#167), read with javap from Bouncy Castle 1.87. */
+  private static final String BLS_HASH_TO_G2 = "BLS12_381G2HashToCurve";
+
+  private static final String BLS_G2_POINT = "BLS12_381G2Point";
+
+  private static final String BLS_PAIRING = "BLS12_381Pairing";
+
+  private static final Set<String> BLS_G2_MULTIPLY = Set.of("multiply", "constantTimeMultiply");
+
+  private static final Set<String> BLS_PAIRINGS = Set.of("pair", "multiPair");
+
   /** The BLS12_381 scheme methods that sign or check a signature; {@code keyGen} makes a key. */
   private static final List<String> BLS_SIGNATURE_CALLS = List.of("sign", "verify", "aggregateVerify",
       "fastAggregateVerify", "popProve", "popVerify", "aggregate");
@@ -809,6 +820,10 @@ final class PqcSites {
     if (bls.isPresent()) {
       return bls;
     }
+    Optional<Request> blsPrimitive = matchBlsPrimitive(path, call, ctx);
+    if (blsPrimitive.isPresent()) {
+      return blsPrimitive;
+    }
     Optional<Request> sshdFactory = matchSshdSecurityFactory(path, call, ctx);
     if (sshdFactory.isPresent()) {
       return sshdFactory;
@@ -958,6 +973,37 @@ final class PqcSites {
             method.contentEquals("keyGen") ? RequestType.KEY_PAIR_CLASS : RequestType.SIGNER_CLASS,
             List.of(new Named(name, entry.classification()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code new BLS12_381G2HashToCurve(dst).hashToCurve(m)}: BLS assembled from Bouncy Castle's pairing
+   * primitives (#167), reported when the same method also multiplies a G2 point by a scalar (signing,
+   * H(m)·sk) or pairs (verifying). A pairing or a G2 multiply without the hash (a KZG commitment) and
+   * the hash alone are not signatures, so neither reports. Each method is resolved to its class in
+   * {@code org.bouncycastle.crypto.bls}.
+   */
+  private static Optional<Request> matchBlsPrimitive(TreePath path, MethodInvocationTree call, RuleContext ctx) {
+    if (!(call.getMethodSelect() instanceof MemberSelectTree select)
+        || !select.getIdentifier().contentEquals("hashToCurve")
+        || !isBlsMethodOf(ctx.trees().getElement(new TreePath(path, select)), BLS_HASH_TO_G2)
+        || !anyInEnclosingMethod(path, site -> site.getLeaf() instanceof MethodInvocationTree other
+            && other.getMethodSelect() instanceof MemberSelectTree used
+            && (BLS_G2_MULTIPLY.contains(used.getIdentifier().toString())
+                    && isBlsMethodOf(ctx.trees().getElement(new TreePath(site, used)), BLS_G2_POINT)
+                || BLS_PAIRINGS.contains(used.getIdentifier().toString())
+                    && isBlsMethodOf(ctx.trees().getElement(new TreePath(site, used)), BLS_PAIRING)))) {
+      return Optional.empty();
+    }
+    return PqcCatalog.classifyClass(BLS_HASH_TO_G2).map(entry -> new Request(call, RequestType.SIGNER_CLASS,
+        List.of(new Named(BLS_HASH_TO_G2, entry.classification()))));
+  }
+
+  /** Whether {@code element} is a method of a class named {@code owner} in Bouncy Castle's BLS package. */
+  private static boolean isBlsMethodOf(@Nullable Element element, String owner) {
+    return element instanceof ExecutableElement
+        && element.getEnclosingElement() instanceof TypeElement type
+        && type.getSimpleName().contentEquals(owner)
+        && type.getQualifiedName().toString().startsWith(BLS_PACKAGE);
   }
 
   /**
