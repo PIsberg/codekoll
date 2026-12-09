@@ -130,6 +130,40 @@ class PqcSshdWireNameTest {
     assertTrue(kex.get(2).startsWith("curve25519-sha256 is listed before the post-quantum"), kex.get(2));
   }
 
+  /**
+   * {@code BuiltinSignatures.fromString(s)} returns the constant whose {@code name()} equals {@code s}
+   * ignoring case, and {@code valueOf(s)} (both enums) the one named exactly {@code s} (2.20.1, javap
+   * -c). Both name a constant, not a wire name, so {@code fromString("ssh-rsa")} returns null.
+   */
+  @Test
+  void reportsConstantsChosenByTheirJavaName() {
+    assertTagged("org.apache.sshd.common.T2", """
+        package org.apache.sshd.common;
+        class T2 {
+          enum BuiltinDHFactories {
+            curve25519, mlkem768x25519;
+          }
+          enum BuiltinSignatures {
+            rsa, ed25519;
+            static BuiltinSignatures fromString(String s) { return null; }
+          }
+          void signatures(String fromConfig) {
+            BuiltinSignatures.fromString("RSA"); // sig
+            BuiltinSignatures.valueOf("ed25519"); // sig
+            BuiltinSignatures.fromString("ssh-rsa");
+            BuiltinSignatures.fromString(fromConfig);
+            boolean known = BuiltinSignatures.fromString("rsa") != null;
+          }
+          void kex1() {
+            BuiltinDHFactories.valueOf("curve25519"); // kex
+          }
+          void kex2() {
+            BuiltinDHFactories.valueOf("mlkem768x25519");
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {

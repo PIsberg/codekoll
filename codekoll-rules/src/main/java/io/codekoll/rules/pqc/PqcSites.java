@@ -356,6 +356,8 @@ final class PqcSites {
       Family.EC, Family.EDDSA);
   /** Static methods of BuiltinDHFactories and BuiltinSignatures that pick one factory by wire name. */
   private static final List<String> SSHD_LOOKUPS = List.of("fromFactoryName", "resolveFactory");
+  /** Lookups by the constant's Java name: {@code fromString} ignores case, {@code valueOf} does not. */
+  private static final List<String> SSHD_NAME_LOOKUPS = List.of("fromString", "valueOf");
   private static final List<String> SSHD_CONSTANT_OWNERS = List.of(SSHD_KEX_OWNER, "BuiltinSignatures");
   /** Calls on an algorithm constant that read it instead of choosing it. */
   private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
@@ -1767,12 +1769,17 @@ final class PqcSites {
    */
   private static Optional<Request> matchSshdLookup(TreePath path, MethodInvocationTree call,
       MemberSelectTree select, RuleContext ctx) {
-    if (!isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || call.getArguments().size() != 1 || readsConstant(path)) {
+    boolean byJavaName = isOneOf(select.getIdentifier(), SSHD_NAME_LOOKUPS);
+    if (!byJavaName && !isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || call.getArguments().size() != 1
+        || readsConstant(path)) {
       return Optional.empty();
     }
     @Nullable String name = constantString(new TreePath(path, call.getArguments().get(0)), ctx);
     if (name == null) {
       return Optional.empty();
+    }
+    if (byJavaName) {
+      return sshdConstantByJavaName(path, select, name, ctx);
     }
     RequestType type;
     Optional<Classification> classification;
@@ -1956,10 +1963,40 @@ final class PqcSites {
         && select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX);
   }
 
-  /** Whether {@code tree} is a {@code fromFactoryName}/{@code resolveFactory} call: one factory by name. */
+  /**
+   * {@code BuiltinSignatures.fromString("rsa")} or {@code BuiltinDHFactories.valueOf("curve25519")}: the
+   * enum constant with that Java name, matched ignoring case for {@code fromString} as SSHD 2.20.1 does
+   * ({@code name().equalsIgnoreCase}) and exactly for {@code valueOf}. A wire name names no constant
+   * here ({@code fromString("ssh-rsa")} returns null), so the name is looked up among the enum's own
+   * constants before it is classified.
+   */
+  private static Optional<Request> sshdConstantByJavaName(TreePath path, MemberSelectTree select, String name,
+      RuleContext ctx) {
+    @Nullable Element method = ctx.trees().getElement(new TreePath(path, select));
+    if (method == null || !(method.getEnclosingElement() instanceof TypeElement owner)
+        || !isOneOf(owner.getSimpleName(), SSHD_CONSTANT_OWNERS)
+        || !owner.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      return Optional.empty();
+    }
+    boolean ignoreCase = select.getIdentifier().contentEquals("fromString");
+    String wanted = ignoreCase ? PqcCatalog.folded(name) : name;
+    RequestType type = owner.getSimpleName().contentEquals(SSHD_KEX_OWNER)
+        ? RequestType.SSH_KEX : RequestType.SSH_SIGNATURE;
+    for (Element constant : owner.getEnclosedElements()) {
+      String constantName = constant.getSimpleName().toString();
+      if (constant.getKind() == ElementKind.ENUM_CONSTANT
+          && wanted.equals(ignoreCase ? PqcCatalog.folded(constantName) : constantName)) {
+        return PqcCatalog.classify(type, constantName)
+            .map(found -> new Request(path.getLeaf(), type, List.of(new Named(constantName, found))));
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Whether {@code tree} picks one SSHD factory by name ({@code fromFactoryName}, {@code valueOf}, ...). */
   private static boolean isSshdLookup(Tree tree) {
     return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && isOneOf(select.getIdentifier(), SSHD_LOOKUPS);
+        && (isOneOf(select.getIdentifier(), SSHD_LOOKUPS) || isOneOf(select.getIdentifier(), SSHD_NAME_LOOKUPS));
   }
 
   /**
