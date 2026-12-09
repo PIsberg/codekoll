@@ -54,6 +54,9 @@ class BuildToolIntegrationTest {
     Files.writeString(file, SOURCE, StandardCharsets.UTF_8);
   }
 
+  /** What the CLI wrote to stderr in the last {@link #run}, so a failed assertion says why. */
+  private String err = "";
+
   private int run(String... args) {
     String[] all = Stream.concat(Stream.of(args), Stream.of("--min-attribution", "100",
         "--repo", repo.toString(), "--output", work.resolve("out.txt").toString(),
@@ -62,8 +65,11 @@ class BuildToolIntegrationTest {
     // user cache of whoever runs the tests.
     CommandLine command = new CommandLine(
         new Main(new SystemProcessRunner(), new ConsoleConfirmation(), work.resolve("cache")));
-    command.setErr(new PrintWriter(new StringWriter(), true));
-    return command.execute(all);
+    StringWriter captured = new StringWriter();
+    command.setErr(new PrintWriter(captured, true));
+    int exit = command.execute(all);
+    err = captured.toString();
+    return exit;
   }
 
   private List<Path> tree() throws IOException {
@@ -91,7 +97,7 @@ class BuildToolIntegrationTest {
     List<Path> before = tree();
 
     assertEquals(2, run(), "discover cannot see jsr305, so coverage is below 100 %");
-    assertEquals(0, run("--resolve", "build", "--resolve-online"));
+    assertEquals(0, run("--resolve", "build", "--resolve-online"), () -> err);
     assertEquals(before, tree(), "codekoll and the build tool wrote nothing into the repo");
   }
 
@@ -109,7 +115,7 @@ class BuildToolIntegrationTest {
     List<Path> before = tree();
 
     assertEquals(2, run(), "discover cannot see jsr305, so coverage is below 100 %");
-    assertEquals(0, run("--resolve", "build", "--resolve-online"));
+    assertEquals(0, run("--resolve", "build", "--resolve-online"), () -> err);
     assertEquals(before, tree(), "codekoll and the build tool wrote nothing into the repo");
   }
 
