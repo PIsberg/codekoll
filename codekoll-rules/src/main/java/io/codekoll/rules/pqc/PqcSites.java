@@ -351,6 +351,10 @@ final class PqcSites {
   private static final String SSHD_CONFIG_READER = "SshConfigFileReader";
   private static final String SSHD_CONFIGURE_KEX = "configureKeyExchanges";
   private static final String SSHD_SIGNATURE_OWNER = "BuiltinSignatures";
+  /** PropertyResolverUtils.updateProperty(target, "KexAlgorithms", list), read by configureKeyExchanges. */
+  private static final String SSHD_PROPERTY_UTILS = "PropertyResolverUtils";
+  private static final String SSHD_UPDATE_PROPERTY = "updateProperty";
+  private static final String SSHD_KEX_PROPERTY = "KexAlgorithms";
   private static final String SSHD_PARSE_SIGNATURES = "parseSignatureList";
   private static final String SSHD_CONFIGURE_SIGNATURES = "configureSignatures";
   private static final String SSHD_SIGNATURE_MANAGER = "SignatureFactoriesManager";
@@ -2011,6 +2015,16 @@ final class PqcSites {
           entries.add(value);
         }
       }
+    } else if (method.contentEquals(SSHD_UPDATE_PROPERTY) && arguments.size() == 3
+        && SSHD_KEX_PROPERTY.equals(constantString(new TreePath(path, arguments.get(1)), ctx))) {
+      // updateProperty(resolver or map, "KexAlgorithms", "..."): getKexFactories(resolver) reads the
+      // property and parses it with parseDHFactoriesList(String), for configureKeyExchanges.
+      owner = SSHD_PROPERTY_UTILS;
+      @Nullable String value = constantString(new TreePath(path, arguments.get(2)), ctx);
+      if (value == null) {
+        return Optional.empty();
+      }
+      entries.addAll(Arrays.asList(value.split(",", -1)));
     } else if (method.contentEquals(SSHD_CONFIGURE_KEX) && arguments.size() == 5) {
       // configureKeyExchanges(manager, "...", lenient, transformer, ignoreUnsupported) parses its
       // second argument with parseDHFactoriesList(String); the PropertyResolver overload has no constant.
@@ -2344,9 +2358,14 @@ final class PqcSites {
    * Whether {@code tree} is {@code SshConfigFileReader.configureKeyExchanges(manager, "...", ...)}, which
    * replaces the manager's key exchange list with the one it parses.
    */
+  /**
+   * Whether {@code tree} configures the manager's list itself: configureKeyExchanges, or the
+   * KexAlgorithms property it reads (only an SSHD list site reaches here).
+   */
   static boolean isSshdConfigureKex(Tree tree) {
-    return tree instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select
-        && select.getIdentifier().contentEquals(SSHD_CONFIGURE_KEX);
+    return tree instanceof MethodInvocationTree call
+        && (selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX)
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_UPDATE_PROPERTY));
   }
 
   /**
@@ -2444,7 +2463,8 @@ final class PqcSites {
     }
     return tree instanceof MethodInvocationTree call
         && (selectedName(call.getMethodSelect()).contentEquals(SSHD_PARSE_LIST)
-            || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX));
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX)
+            || selectedName(call.getMethodSelect()).contentEquals(SSHD_UPDATE_PROPERTY));
   }
 
   /** {@code KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)}: the user key type JSch generates. */

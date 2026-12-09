@@ -264,7 +264,8 @@ final class PqcGuidance {
         + "Apache SSHD 2.20.1 offers mlkem768x25519-sha256 (ML-KEM-768 with X25519) and "
         + "sntrup761x25519-sha512: put one first in the list and keep " + written + " as fallback, or "
         + (configured
-            ? "remove the configureKeyExchanges call to keep SSHD's defaults, which lead with both."
+            ? "remove the configureKeyExchanges call, or the KexAlgorithms property it reads, to keep SSHD's "
+                + "defaults, which lead with both."
             : "keep BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with both.")
         + sshdRuntime(configured);
   }
