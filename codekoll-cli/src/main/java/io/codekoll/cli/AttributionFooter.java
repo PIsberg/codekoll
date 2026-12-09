@@ -1,6 +1,7 @@
 package io.codekoll.cli;
 
 import io.codekoll.engine.Attribution;
+import io.codekoll.engine.Attribution.Cause;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,10 @@ final class AttributionFooter {
           + " generates never exist. Analyze delomboked sources (lombok delombok) to cover"
           + " those files.");
     }
+    String otherCauses = otherCauses(attribution.causes());
+    if (!otherCauses.isEmpty()) {
+      lines.add("  Not a missing dependency: " + otherCauses + ". --verbose names them.");
+    }
     lines.add("  Put the missing jars on --classpath. --verbose lists every skipped file.");
     return List.copyOf(lines);
   }
@@ -55,6 +60,24 @@ final class AttributionFooter {
     String text = String.join(", ", shown);
     int more = unresolved.size() - shown.size();
     return more > 0 ? text + ", and " + more + " more" : text;
+  }
+
+  /** The files that failed for a reason other than a missing dependency, or empty when none did. */
+  private static String otherCauses(Map<Cause, Integer> causes) {
+    List<String> parts = new ArrayList<>();
+    int syntax = causes.getOrDefault(Cause.SYNTAX_ERROR, 0);
+    if (syntax > 0) {
+      parts.add(files(syntax) + " with a syntax error");
+    }
+    int other = causes.getOrDefault(Cause.OTHER, 0);
+    if (other > 0) {
+      parts.add(files(other) + " with another compile error");
+    }
+    return String.join(", ", parts);
+  }
+
+  private static String files(int count) {
+    return count + (count == 1 ? " file" : " files");
   }
 
   private static boolean isLombok(String name) {

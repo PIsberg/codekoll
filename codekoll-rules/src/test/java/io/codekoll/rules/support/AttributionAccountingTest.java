@@ -83,6 +83,24 @@ class AttributionAccountingTest {
   }
 
   @Test
+  void eachSkippedFileIsCountedUnderOneCause() throws IOException {
+    // #126: the footer named missing dependencies but nothing else; a syntax error or a genuine
+    // type error was an unexplained gap in the count.
+    Attribution attribution = attributionOf(Map.of(
+        "Ok", "class Ok {}",
+        "Syntax", "class Syntax {",
+        "SyntaxAndImport", "import org.missing.Lib; class SyntaxAndImport { Lib l;",
+        "Missing", "import org.missing.Lib; class Missing { Lib l; }",
+        "Unknown", "class Unknown { NoSuchType t; }",
+        "Typed", "class Typed { int x = \"s\"; }"));
+
+    assertEquals(5, attribution.failed());
+    // A file that does not parse counts as a syntax error even when it also imports a missing class.
+    assertEquals(Map.of(Attribution.Cause.SYNTAX_ERROR, 2, Attribution.Cause.MISSING_SYMBOL, 2,
+        Attribution.Cause.OTHER, 1), attribution.causes());
+  }
+
+  @Test
   void everyFailingFileIsSkippedPastJavacsDefaultErrorLimit() throws IOException {
     // javac stops reporting after 100 errors (-Xmaxerrs). A file whose only error came after the
     // cap looked clean, so rules ran on a tree full of unresolved types and reported calls they
@@ -119,5 +137,16 @@ class AttributionAccountingTest {
     assertEquals(10, both.attributed());
     assertEquals(List.of("org.a", "org.c", "org.b"), List.copyOf(both.unresolved().keySet()));
     assertEquals(3, both.unresolved().get("org.a"));
+  }
+
+  @Test
+  void combiningTalliesAddsCauses() {
+    Attribution first = new Attribution(4, 2, Map.of(),
+        Map.of(Attribution.Cause.SYNTAX_ERROR, 1, Attribution.Cause.OTHER, 1));
+    Attribution second = new Attribution(3, 1, Map.of(),
+        Map.of(Attribution.Cause.OTHER, 1, Attribution.Cause.MISSING_SYMBOL, 1));
+
+    assertEquals(Map.of(Attribution.Cause.SYNTAX_ERROR, 1, Attribution.Cause.OTHER, 2,
+        Attribution.Cause.MISSING_SYMBOL, 1), first.plus(second).causes());
   }
 }

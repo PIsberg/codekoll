@@ -23,6 +23,17 @@ final class UnresolvedNames {
   }
 
   /**
+   * Whether the error is about something javac could not find: a package, a class file, or any
+   * "cannot find symbol" ({@code compiler.err.cant.resolve*}), wherever it is located. Broader than
+   * {@link #of}, which names only what it can name without double counting.
+   */
+  static boolean isMissingSymbol(Diagnostic<?> diagnostic) {
+    String code = diagnostic.getCode();
+    return code != null && (PACKAGE_MISSING.equals(code) || CLASS_FILE_MISSING.equals(code)
+        || code.startsWith("compiler.err.cant.resolve"));
+  }
+
+  /**
    * The package or class the error says is missing, or {@code null} when it is not that kind of
    * error.
    *

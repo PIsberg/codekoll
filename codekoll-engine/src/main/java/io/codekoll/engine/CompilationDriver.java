@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -162,15 +163,25 @@ public final class CompilationDriver {
     JavacTask task = (JavacTask) compiler.getTask(
         null, fm, diagnostics, options, null, files);
     Iterable<? extends CompilationUnitTree> units = task.parse();
+    // Everything reported so far came from the parser: those files have a syntax error.
+    int parseDiagnostics = diagnostics.getDiagnostics().size();
     task.analyze();
 
     Map<Path, String> skipped = new LinkedHashMap<>();
     Map<URI, String> errorsBySource = new HashMap<>();
     Map<URI, Set<String>> unresolvedBySource = new HashMap<>();
-    for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+    Map<URI, Attribution.Cause> causeBySource = new HashMap<>();
+    List<Diagnostic<? extends JavaFileObject>> reported = diagnostics.getDiagnostics();
+    for (int i = 0; i < reported.size(); i++) {
+      Diagnostic<? extends JavaFileObject> d = reported.get(i);
       if (d.getKind() == Diagnostic.Kind.ERROR && d.getSource() != null) {
         URI source = d.getSource().toUri();
         errorsBySource.putIfAbsent(source, d.getLineNumber() + ": " + d.getMessage(Locale.ROOT));
+        Attribution.Cause cause = i < parseDiagnostics ? Attribution.Cause.SYNTAX_ERROR
+            : UnresolvedNames.isMissingSymbol(d) ? Attribution.Cause.MISSING_SYMBOL
+            : Attribution.Cause.OTHER;
+        // The first cause in enum order wins: a file that does not parse is a syntax error.
+        causeBySource.merge(source, cause, (a, b) -> a.compareTo(b) <= 0 ? a : b);
         String missing = UnresolvedNames.of(d);
         if (missing != null) {
           unresolvedBySource.computeIfAbsent(source, k -> new HashSet<>()).add(missing);
@@ -185,6 +196,7 @@ public final class CompilationDriver {
     List<Finding> findings = new ArrayList<>();
     List<String> ruleFailures = new ArrayList<>();
     Map<String, Integer> unresolved = new HashMap<>();
+    Map<Attribution.Cause, Integer> causes = new EnumMap<>(Attribution.Cause.class);
     int discovered = 0;
     for (CompilationUnitTree unit : units) {
       discovered++;
@@ -193,6 +205,7 @@ public final class CompilationDriver {
       String error = errorsBySource.get(uri);
       if (error != null) {
         skipped.put(path, error);
+        causes.merge(causeBySource.getOrDefault(uri, Attribution.Cause.OTHER), 1, Integer::sum);
         // Counted per file, not per error: the footer's number is how many files a missing
         // dependency cost, and one file importing three classes from it cost one.
         unresolvedBySource.getOrDefault(uri, Set.of())
@@ -202,6 +215,7 @@ public final class CompilationDriver {
       String erroneous = ErroneousTypes.first(unit, trees);
       if (erroneous != null) {
         skipped.put(path, "uses a type that does not resolve: " + erroneous);
+        causes.merge(Attribution.Cause.MISSING_SYMBOL, 1, Integer::sum);
         continue;
       }
       SuppressionFilter filter = SuppressionFilter.forUnit(unit);
@@ -216,7 +230,7 @@ public final class CompilationDriver {
         .thenComparingLong(Finding::column)
         .thenComparing(f -> f.rule().value()));
     Attribution attribution =
-        new Attribution(discovered, discovered - skipped.size(), unresolved);
+        new Attribution(discovered, discovered - skipped.size(), unresolved, causes);
     return new AnalysisResult(List.copyOf(findings), skipped, List.copyOf(ruleFailures),
         attribution);
   }

@@ -238,7 +238,14 @@ is wrong for a multi-module repo (different classpaths) and unbounded in memory.
   The percentage is rounded down, so a run with any unchecked file never reads "100 %". A name is
   counted once per file that cannot resolve it. It comes from javac's `doesnt.exist`,
   `cant.access` and package-located `cant.resolve.location` errors; a file that failed for
-  another reason (a syntax error) is counted but names nothing. The hint will name
+  another reason is counted but names nothing. Each skipped file is also counted under one cause
+  (`Attribution.causes`, #126): a syntax error when javac reported an error while parsing it
+  (checked first: nothing after a parse error is reliable), a missing symbol for the `doesnt.exist`
+  and `cant.access` errors, any `cant.resolve*` error wherever located, and a file left with a type
+  that does not resolve, and other for the rest (a type mismatch). When syntax errors or other
+  errors occurred, the footer adds a line before the hint, for example
+  `  Not a missing dependency: 2 files with a syntax error, 1 file with another compile error. --verbose names them.`;
+  a run whose every skip is a missing symbol prints no such line. The hint will name
   `--resolve build` once Milestone 13 makes it available; until then `--classpath` is the only
   remedy, so that is what it names. ASCII only, because the old per-file line's em dash came
   out as a replacement character on a Windows console.
