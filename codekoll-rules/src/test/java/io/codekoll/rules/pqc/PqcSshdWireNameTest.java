@@ -208,6 +208,38 @@ class PqcSshdWireNameTest {
         """);
   }
 
+  /**
+   * An array of constants given to the {@code String...} overloads, which pass
+   * {@code Arrays.asList(names)} to the Collection overload (2.20.1, javap -c): one name per element.
+   */
+  @Test
+  void reportsConstantArraysOfNames() {
+    assertTagged("org.apache.sshd.common.T4", """
+        package org.apache.sshd.common;
+        class T4 {
+          enum BuiltinDHFactories {
+            curve25519;
+            static Object parseDHFactoriesList(String list) { return null; }
+            static Object parseDHFactoriesList(String... names) { return null; }
+          }
+          enum BuiltinSignatures {
+            ed25519;
+            static Object parseSignatureList(String list) { return null; }
+            static Object parseSignatureList(String... names) { return null; }
+          }
+          void signatures(String[] fromConfig, String name) {
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519", "rsa-sha2-512"}); // sig
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519,rsa-sha2-512"});
+            BuiltinSignatures.parseSignatureList(new String[] {"ssh-ed25519", name});
+            BuiltinSignatures.parseSignatureList(fromConfig);
+          }
+          void kex1() {
+            BuiltinDHFactories.parseDHFactoriesList(new String[] {"curve25519-sha256"}); // kex
+          }
+        }
+        """);
+  }
+
   /** The same names outside SSHD's package are somebody else's; the JCA exchange stays reported. */
   @Test
   void ignoresTheSameNamesOutsideSshd() {

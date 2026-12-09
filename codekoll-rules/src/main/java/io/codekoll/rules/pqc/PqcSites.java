@@ -1705,26 +1705,36 @@ final class PqcSites {
   }
 
   /**
-   * The elements of a call's only argument when it is {@code List.of(...)} or {@code Arrays.asList(...)}
-   * of constants, in order: the Collection overloads of SSHD's list methods, which resolve each element
-   * as one name without splitting it on ','. Empty for anything else, a non-constant element included.
+   * The elements of a call's only argument when it is {@code List.of(...)}, {@code Arrays.asList(...)} or
+   * an array initializer ({@code new String[] {...}}) of constants, in order: the Collection and
+   * {@code String...} overloads of SSHD's list methods, which resolve each element as one name without
+   * splitting it on ','. Empty for anything else, a non-constant element included.
    */
   private static Optional<List<String>> soleConstantList(TreePath path,
       List<? extends ExpressionTree> arguments, RuleContext ctx) {
-    if (arguments.size() != 1 || !(arguments.get(0) instanceof MethodInvocationTree factory)) {
+    if (arguments.size() != 1) {
       return Optional.empty();
     }
-    TreePath factoryPath = new TreePath(path, factory);
-    @Nullable Element method = ctx.trees().getElement(factoryPath);
-    if (method == null || !(method.getEnclosingElement() instanceof TypeElement owner)
-        || !(owner.getQualifiedName().contentEquals("java.util.List") && method.getSimpleName().contentEquals("of")
-            || owner.getQualifiedName().contentEquals("java.util.Arrays")
-                && method.getSimpleName().contentEquals("asList"))) {
+    ExpressionTree argument = arguments.get(0);
+    TreePath argumentPath = new TreePath(path, argument);
+    List<? extends ExpressionTree> elements;
+    if (argument instanceof NewArrayTree array && array.getInitializers() != null) {
+      elements = array.getInitializers();
+    } else if (argument instanceof MethodInvocationTree factory) {
+      @Nullable Element method = ctx.trees().getElement(argumentPath);
+      if (method == null || !(method.getEnclosingElement() instanceof TypeElement owner)
+          || !(owner.getQualifiedName().contentEquals("java.util.List") && method.getSimpleName().contentEquals("of")
+              || owner.getQualifiedName().contentEquals("java.util.Arrays")
+                  && method.getSimpleName().contentEquals("asList"))) {
+        return Optional.empty();
+      }
+      elements = factory.getArguments();
+    } else {
       return Optional.empty();
     }
     List<String> values = new ArrayList<>();
-    for (ExpressionTree element : factory.getArguments()) {
-      @Nullable String value = constantString(new TreePath(factoryPath, element), ctx);
+    for (ExpressionTree element : elements) {
+      @Nullable String value = constantString(new TreePath(argumentPath, element), ctx);
       if (value == null) {
         return Optional.empty();
       }
