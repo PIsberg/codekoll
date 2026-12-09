@@ -210,10 +210,14 @@ codekoll must not do it by surprise. Therefore:
 
 **Implemented (#125)**, except the JSON/SARIF run metadata, which does not exist for any setting
 yet (§7.3). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
-keyed by the build directory's real path, the executable, and a SHA-256 over every file in the
-repository that decides what the build runs (poms, Gradle scripts and properties, version
-catalogs, wrapper scripts, `.mvn/`, `gradle/`, `buildSrc/`), so a pulled change to any of them
-asks again; one question lists every build the run would start, with control characters in
+stored as one SHA-256 (digests only, no path text) over the build directory's real path, the
+executable, and a fingerprint of every file in the repository that decides what the build runs:
+poms, Gradle scripts and properties, version catalogs, wrapper scripts, `.mvn/`, `gradle/`,
+`buildSrc/`, and in a repository with a Gradle build every file, since Gradle compiles and runs
+included builds and convention plugins from ordinary sources (there, any edit asks again). A
+pulled change to any of them asks again. Symbolic links are followed; output-named directories
+(`target`, `build`, ...) are skipped only next to a build file and when they hold none; a walk
+that fails or passes 50 000 files leaves no fingerprint, and the question is asked every run; one question lists every build the run would start, with control characters in
 repository paths shown as `?` so a directory name cannot rewrite what the user approves. A no falls back to `discover`. An explicit `--resolve discover` or `none` wins over
 `--allow-build-execution`; a `--config` file the user names counts as the user's own config.
 Tests: `BuildResolutionCliTest` (every way a process is not started, with a recording fake in

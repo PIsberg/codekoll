@@ -331,6 +331,55 @@ class BuildResolutionCliTest {
     assertEquals(3, terminal.questions.size(), terminal.questions.toString());
   }
 
+  /** A build definition inside a directory named like build output is still a build definition. */
+  @Test
+  void aModuleNamedTargetIsPartOfTheApprovedBuild() throws IOException {
+    maven();
+    Path module = Files.createDirectories(repo.resolve("target"));
+    Files.writeString(module.resolve("pom.xml"), "<project/>\n", StandardCharsets.UTF_8);
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(module.resolve("pom.xml"), "<project><build/></project>\n",
+        StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, terminal.questions.size(), terminal.questions.toString());
+  }
+
+  /** Gradle compiles and runs an included build's plugin code; changing it is a new build. */
+  @Test
+  void aChangedGradleConventionPluginIsAskedAbout() throws IOException {
+    gradle();
+    Path plugin = repo.resolve("build-logic/src/main/kotlin/Conventions.kt");
+    Files.createDirectories(plugin.getParent());
+    Files.writeString(plugin, "class Conventions\n", StandardCharsets.UTF_8);
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+    Files.writeString(plugin, "class Conventions { init { Runtime.getRuntime() } }\n",
+        StandardCharsets.UTF_8);
+    run("--resolve", "build", "--print-workspace");
+
+    assertEquals(2, terminal.questions.size(), terminal.questions.toString());
+  }
+
+  /** What is stored is a digest: no path or command text, so nothing in a path can add a line. */
+  @Test
+  void theApprovalStoreHoldsDigestsOnly() throws IOException {
+    maven();
+    terminal.interactive = true;
+    terminal.answer = true;
+
+    run("--resolve", "build", "--print-workspace");
+
+    List<String> lines = Files.readAllLines(elsewhere.resolve("cache/build-approvals.txt"));
+    assertEquals(1, lines.size(), lines.toString());
+    assertTrue(lines.get(0).matches("[0-9a-f]{64}"), lines.toString());
+  }
+
   /** Repository-supplied text reaches the terminal; control characters must not act on it. */
   @Test
   void theQuestionCarriesNoTerminalControlCharacters() {
