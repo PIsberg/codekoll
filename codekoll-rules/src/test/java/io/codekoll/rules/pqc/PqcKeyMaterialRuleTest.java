@@ -287,6 +287,34 @@ class PqcKeyMaterialRuleTest {
         """);
   }
 
+  /**
+   * #199: a type test and the cast it guards are one use of a family. Only the first key type
+   * site of a family in a method reports; another family in the same method still does.
+   */
+  @Test
+  void reportsOnlyTheFirstKeyTypeSiteOfAFamilyInAMethod() {
+    RuleTestHarness.assertFixture(rule, "N199", """
+        import java.security.Key;
+        import java.security.interfaces.ECKey;
+        import java.security.interfaces.RSAKey;
+        import java.security.interfaces.RSAPrivateCrtKey;
+        class N199 {
+          int size(Key key) {
+            if (key instanceof RSAKey) { // :: CK-PQC-KEY-MATERIAL
+              RSAKey rsa = (RSAKey) key;
+              return rsa.getModulus().bitLength() + ((RSAPrivateCrtKey) key).hashCode();
+            } else if (key instanceof ECKey) { // :: CK-PQC-KEY-MATERIAL
+              return ((ECKey) key).getParams().getOrder().bitLength();
+            }
+            return 0;
+          }
+          int other(Key key) {
+            return ((RSAKey) key).getModulus().bitLength(); // :: CK-PQC-KEY-MATERIAL
+          }
+        }
+        """);
+  }
+
   @Test
   void doesNotReportKeySpecsOrCastsOfAKeyAlreadyReported() {
     RuleTestHarness.assertFixture(rule, "N4", """

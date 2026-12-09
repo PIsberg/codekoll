@@ -611,6 +611,24 @@ final class PqcSites {
         return super.visitIdentifier(node, unused);
       }
 
+      @Override
+      public Void visitTypeCast(TypeCastTree node, Void unused) {
+        check();
+        return super.visitTypeCast(node, unused);
+      }
+
+      @Override
+      public Void visitInstanceOf(InstanceOfTree node, Void unused) {
+        check();
+        return super.visitInstanceOf(node, unused);
+      }
+
+      @Override
+      public Void visitBindingPattern(BindingPatternTree node, Void unused) {
+        check();
+        return super.visitBindingPattern(node, unused);
+      }
+
       private void check() {
         if (!found.get() && test.test(getCurrentPath())) {
           found.set(true);
