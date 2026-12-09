@@ -379,6 +379,11 @@ final class PqcSites {
   private static final List<String> SSHD_QUERIES = List.of("getName", "isSupported", "equals", "name",
       "toString", "ordinal", "compareTo");
   /** Calls that test or drop the algorithm passed to them: hardening, not a choice. */
+  /** BuiltinDHFactories' set of every constant, in declaration order. */
+  private static final String SSHD_VALUES = "VALUES";
+  /** Calls that only test or subtract VALUES, choosing nothing. */
+  private static final List<String> SSHD_VALUES_READS =
+      List.of("contains", "containsAll", "removeAll", "retainAll", "equals");
   private static final List<String> SSHD_REMOVALS = List.of("remove", "contains", "equals", "indexOf");
   /** Calls whose result keeps the written order; EnumSet.of and Set.of do not. */
   private static final List<String> ORDERED_LIST_OWNERS = List.of("Arrays", "List", "Stream", "ImmutableList");
@@ -1409,6 +1414,9 @@ final class PqcSites {
   /** The SSHD constant {@code name} of {@code owner}, written at {@code site}. */
   private static Optional<Request> sshdConstant(TreePath path, Tree site, Name owner, Name name,
       RuleContext ctx) {
+    if (owner.contentEquals(SSHD_KEX_OWNER) && name.contentEquals(SSHD_VALUES)) {
+      return sshdValues(path, site, ctx);
+    }
     if (!isOneOf(owner, SSHD_CONSTANT_OWNERS) || readsConstant(path)) {
       return Optional.empty();
     }
@@ -1420,6 +1428,46 @@ final class PqcSites {
             && enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)
         ? Optional.of(new Request(site, type, List.of(new Named(constant, classification.get()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code BuiltinDHFactories.VALUES} handed on as a list: an argument of a call or a creation
+   * ({@code setUpTransformedFactories(false, VALUES, DH2KEX)}, {@code new ArrayList<>(VALUES)}). It is
+   * an EnumSet in declaration order (2.20.1, javap -c), classical dhg1 first, so it is judged as the
+   * ordered list of the enum's constants as compiled against. Iterated, streamed or queried
+   * ({@code contains}, {@code containsAll}, ...) it chooses nothing.
+   */
+  private static Optional<Request> sshdValues(TreePath path, Tree site, RuleContext ctx) {
+    if (!isHandedOn(path) || !(ctx.trees().getElement(path) instanceof VariableElement field)
+        || !(field.getEnclosingElement() instanceof TypeElement enumType)
+        || enumType.getKind() != ElementKind.ENUM
+        || !enumType.getQualifiedName().toString().startsWith(SSHD_PACKAGE)) {
+      return Optional.empty();
+    }
+    List<String> constants = enumType.getEnclosedElements().stream()
+        .filter(element -> element.getKind() == ElementKind.ENUM_CONSTANT)
+        .map(element -> element.getSimpleName().toString())
+        .toList();
+    return kexList(site, constants, RequestType.SSH_KEX);
+  }
+
+  /** Whether the expression at {@code path}, past parentheses, is an argument that hands it on. */
+  private static boolean isHandedOn(TreePath path) {
+    TreePath at = path;
+    TreePath parentPath = at.getParentPath();
+    while (parentPath != null && parentPath.getLeaf() instanceof ParenthesizedTree) {
+      at = parentPath;
+      parentPath = at.getParentPath();
+    }
+    if (parentPath == null) {
+      return false;
+    }
+    Tree parent = parentPath.getLeaf();
+    if (parent instanceof NewClassTree creation) {
+      return creation.getArguments().contains(at.getLeaf());
+    }
+    return parent instanceof MethodInvocationTree call && call.getArguments().contains(at.getLeaf())
+        && !isOneOfNullable(methodName(call), SSHD_VALUES_READS);
   }
 
   /**
@@ -2384,7 +2432,16 @@ final class PqcSites {
    * SSH_KEX_LIST request at a parseDHFactoriesList or configureKeyExchanges call, and JSch's come
    * from setConfig, put and setProperty.
    */
+  /** Whether {@code tree} is a {@code BuiltinDHFactories.VALUES} site, the only bare SSHD list site. */
+  static boolean isSshdValues(Tree tree) {
+    return (tree instanceof MemberSelectTree || tree instanceof IdentifierTree)
+        && selectedName((ExpressionTree) tree).contentEquals(SSHD_VALUES);
+  }
+
   static boolean isSshdKexList(Tree tree) {
+    if (isSshdValues(tree)) {
+      return true;
+    }
     return tree instanceof MethodInvocationTree call
         && (selectedName(call.getMethodSelect()).contentEquals(SSHD_PARSE_LIST)
             || selectedName(call.getMethodSelect()).contentEquals(SSHD_CONFIGURE_KEX));

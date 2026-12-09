@@ -269,6 +269,20 @@ final class PqcGuidance {
         + sshdRuntime(configured);
   }
 
+  /**
+   * Advice for {@code BuiltinDHFactories.VALUES} handed on as a list: its order is the enum's, so it
+   * cannot be reordered, only replaced.
+   */
+  static String sshdValuesOrder(List<String> ahead, String postQuantum) {
+    String written = String.join(", ", ahead);
+    return "BuiltinDHFactories.VALUES lists every key exchange in declaration order, so " + written
+        + (ahead.size() == 1 ? " comes" : " come") + " before the post-quantum key exchange " + postQuantum
+        + ": an SSH client takes the first entry of its list that the server also supports, so the key "
+        + "exchange stays classical and recorded sessions can be decrypted later. Use "
+        + "BaseBuilder.DEFAULT_KEX_PREFERENCE, which leads with mlkem768x25519 and sntrup761x25519, or a "
+        + "list that starts with " + postQuantum + "." + sshdRuntime(false);
+  }
+
   /** Advice for an SSHD key exchange list with classical entries ahead of a post-quantum one. */
   static String sshdKexListOrder(List<String> ahead, String postQuantum, boolean configured) {
     return sshKexOrder(ahead, postQuantum) + sshdRuntime(configured);
