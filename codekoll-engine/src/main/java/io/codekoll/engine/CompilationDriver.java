@@ -49,8 +49,10 @@ public final class CompilationDriver {
    * @param classpath user classpath for type resolution of dependencies; empty for none
    */
   public CompilationDriver(int release, String classpath) {
+    // -Xmaxerrs: javac reports at most 100 errors by default and drops the rest, so a file whose
+    // only error came after the cap would look clean and be analyzed with unresolved types.
     List<String> opts = new ArrayList<>(List.of("--release", Integer.toString(release),
-        "-proc:none", "-nowarn"));
+        "-proc:none", "-nowarn", "-Xmaxerrs", Integer.toString(Integer.MAX_VALUE)));
     if (!classpath.isEmpty()) {
       opts.add("-classpath");
       opts.add(classpath);

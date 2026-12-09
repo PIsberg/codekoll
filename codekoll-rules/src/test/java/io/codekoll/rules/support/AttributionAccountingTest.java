@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,23 @@ class AttributionAccountingTest {
     assertEquals(2, attribution.discovered());
     assertEquals(1, attribution.attributed());
     assertEquals(Map.of(), attribution.unresolved());
+  }
+
+  @Test
+  void everyFailingFileIsSkippedPastJavacsDefaultErrorLimit() throws IOException {
+    // javac stops reporting after 100 errors (-Xmaxerrs). A file whose only error came after the
+    // cap looked clean, so rules ran on a tree full of unresolved types and reported calls they
+    // could not see as unused methods.
+    Map<String, String> sources = new HashMap<>();
+    for (int i = 0; i < 150; i++) {
+      sources.put("F" + i, "import org.missing.Lib; class F" + i + " { Lib l; }");
+    }
+
+    Attribution attribution = attributionOf(sources);
+
+    assertEquals(150, attribution.discovered());
+    assertEquals(0, attribution.attributed());
+    assertEquals(Map.of("org.missing", 150), attribution.unresolved());
   }
 
   @Test

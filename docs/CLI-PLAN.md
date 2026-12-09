@@ -306,7 +306,8 @@ subprocess to run.
       and each unresolved package or class with the number of files it broke), the
       unresolved-import summary, the named Lombok diagnostic. Landed ahead of the rest of this
       milestone, because a scan of vibetags reported "0 error(s), 0 warning(s), 1 info" over 89
-      of 765 files that were never analyzed. Not done: grouping skip reasons into syntax error /
+      of 765 files that were never analyzed (an undercount: javac's default 100-error cap hid the
+      rest, fixed by passing `-Xmaxerrs`; 579 of 891 on the grown repository). Not done: grouping skip reasons into syntax error /
       missing symbol / other.
 - [x] Console attribution footer, and the per-file `skipped (does not compile)` lines moved
       behind `--verbose`. `AttributionFooterCliTest` and `AttributionAccountingTest` pin both.

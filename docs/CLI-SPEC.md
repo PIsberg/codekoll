@@ -222,6 +222,11 @@ is wrong for a multi-module repo (different classpaths) and unbounded in memory.
     Put the missing jars on --classpath. --verbose lists every skipped file.
   ```
 
+  That run predates the `-Xmaxerrs` fix and undercounts: javac reports at most 100 errors per
+  invocation by default, so files whose errors came after the cap counted as type-checked (and got
+  rules run over unresolved types). The driver now lifts the cap. The same repository, grown to
+  891 files, reports 579 of 891 unchecked (35 %), `org.junit.jupiter.api` alone in 440 of them.
+
   The percentage is rounded down, so a run with any unchecked file never reads "100 %". A name is
   counted once per file that cannot resolve it. It comes from javac's `doesnt.exist`,
   `cant.access` and package-located `cant.resolve.location` errors; a file that failed for
