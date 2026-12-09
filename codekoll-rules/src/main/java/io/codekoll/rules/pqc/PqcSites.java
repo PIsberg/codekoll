@@ -13,6 +13,7 @@ import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.InstanceOfTree;
 import com.sun.source.tree.IntersectionTypeTree;
 import com.sun.source.tree.LiteralTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -542,6 +543,9 @@ final class PqcSites {
     if (leaf instanceof MethodInvocationTree call) {
       return matchCall(path, call, ctx);
     }
+    if (leaf instanceof MemberReferenceTree reference) {
+      return matchMemberReference(path, reference, ctx);
+    }
     if (leaf instanceof NewClassTree creation) {
       return matchCreation(path, creation, ctx);
     }
@@ -672,6 +676,12 @@ final class PqcSites {
       public Void visitBindingPattern(BindingPatternTree node, Void unused) {
         check();
         return super.visitBindingPattern(node, unused);
+      }
+
+      @Override
+      public Void visitMemberReference(MemberReferenceTree node, Void unused) {
+        check();
+        return super.visitMemberReference(node, unused);
       }
 
       private void check() {
@@ -926,25 +936,57 @@ final class PqcSites {
     ExpressionTree select = call.getMethodSelect();
     @Nullable Name method = select instanceof MemberSelectTree member ? member.getIdentifier()
         : select instanceof IdentifierTree identifier ? identifier.getName() : null;
-    if (method == null) {
-      return Optional.empty();
-    }
-    boolean keyGen = method.contentEquals("keyGen");
-    if (!keyGen && !isOneOf(method, BLS_SIGNATURE_CALLS)) {
+    if (method == null || !isBlsMethod(method)) {
       return Optional.empty();
     }
     @Nullable Element element = ctx.trees().getElement(new TreePath(path, select));
-    if (element == null || element.getKind() != ElementKind.METHOD
+    return element == null || element.getKind() != ElementKind.METHOD
         || !(element.getEnclosingElement() instanceof TypeElement owner)
-        || !owner.getQualifiedName().toString().startsWith(BLS_PACKAGE)) {
-      return Optional.empty();
-    }
+        ? Optional.empty()
+        : blsRequest(call, method, owner);
+  }
+
+  private static boolean isBlsMethod(Name method) {
+    return method.contentEquals("keyGen") || isOneOf(method, BLS_SIGNATURE_CALLS);
+  }
+
+  /** The request for BLS method {@code method} of {@code owner}, if {@code owner} is a scheme class. */
+  private static Optional<Request> blsRequest(Tree site, Name method, TypeElement owner) {
     String name = owner.getSimpleName().toString();
-    return name.startsWith(BLS_SCHEME_PREFIX)
-        ? PqcCatalog.classifyClass(name).map(entry -> new Request(call,
-            keyGen ? RequestType.KEY_PAIR_CLASS : RequestType.SIGNER_CLASS,
+    return owner.getQualifiedName().toString().startsWith(BLS_PACKAGE) && name.startsWith(BLS_SCHEME_PREFIX)
+        ? PqcCatalog.classifyClass(name).map(entry -> new Request(site,
+            method.contentEquals("keyGen") ? RequestType.KEY_PAIR_CLASS : RequestType.SIGNER_CLASS,
             List.of(new Named(name, entry.classification()))))
         : Optional.empty();
+  }
+
+  /**
+   * {@code BLS12_381BasicScheme::sign}, {@code EcdsaSignKeyManager::ecdsaP256Template}: a reference to
+   * a library method that chooses an algorithm without reading an argument (#166), reported as the
+   * call would be. The reference is resolved, so only a static method declared by a BLS12_381 scheme
+   * class or by one of Tink's classes counts. {@code KeyTemplates::get} is not: the name it chooses
+   * is an argument the reference does not have.
+   */
+  private static Optional<Request> matchMemberReference(TreePath path, MemberReferenceTree reference,
+      RuleContext ctx) {
+    if (reference.getMode() != MemberReferenceTree.ReferenceMode.INVOKE) {
+      return Optional.empty();
+    }
+    Name method = reference.getName();
+    boolean bls = isBlsMethod(method);
+    @Nullable Name written = simpleNameOf(reference.getQualifierExpression());
+    boolean tink = isOneOf(method, TINK_FACTORIES) || method.toString().endsWith("Template")
+        || written != null && isOneOf(written, TINK_TEMPLATE_CLASSES);
+    if (!bls && !tink
+        || !(ctx.trees().getElement(path) instanceof ExecutableElement element)
+        || !element.getModifiers().contains(Modifier.STATIC)
+        || !(element.getEnclosingElement() instanceof TypeElement owner)) {
+      return Optional.empty();
+    }
+    Optional<Request> request = bls ? blsRequest(reference, method, owner) : Optional.empty();
+    return request.isPresent() || !tink || !inTink(owner)
+        ? request
+        : tinkCall(path, reference, owner.getSimpleName(), method, ctx);
   }
 
   /**
@@ -1211,7 +1253,7 @@ final class PqcSites {
    * The Tink request for {@code owner.method(...)} by name alone; the caller checks that the owner is
    * Tink's.
    */
-  private static Optional<Request> tinkCall(TreePath path, MethodInvocationTree call, Name owner, Name method,
+  private static Optional<Request> tinkCall(TreePath path, Tree call, Name owner, Name method,
       RuleContext ctx) {
     Optional<Request> request;
     if (isOneOf(method, TINK_FACTORIES) && (isOneOf(owner, TINK_PARAMETER_CLASSES)
@@ -1224,8 +1266,9 @@ final class PqcSites {
       request = tinkRequest(call, method.toString(), method.toString());
     } else if ((owner.contentEquals("KeyTemplates") && method.contentEquals("get")
         || owner.contentEquals("KeysetHandle") && method.contentEquals("generateEntryFromParametersName"))
-        && call.getArguments().size() == 1) {
-      request = tinkTemplateName(call, constantString(new TreePath(path, call.getArguments().get(0)), ctx));
+        && call instanceof MethodInvocationTree invocation && invocation.getArguments().size() == 1) {
+      request = tinkTemplateName(invocation,
+          constantString(new TreePath(path, invocation.getArguments().get(0)), ctx));
     } else {
       request = Optional.empty();
     }

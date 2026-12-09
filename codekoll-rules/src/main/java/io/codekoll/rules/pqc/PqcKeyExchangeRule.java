@@ -2,6 +2,7 @@ package io.codekoll.rules.pqc;
 
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
@@ -158,6 +159,13 @@ public final class PqcKeyExchangeRule extends AbstractRule {
       public Void visitIdentifier(IdentifierTree node, RuleContext ctx) {
         check(node, ctx);
         return super.visitIdentifier(node, ctx);
+      }
+
+      /** A reference to a library method that chooses an algorithm, as the call would (#166). */
+      @Override
+      public Void visitMemberReference(MemberReferenceTree node, RuleContext ctx) {
+        check(node, ctx);
+        return super.visitMemberReference(node, ctx);
       }
 
       private void check(Tree node, RuleContext ctx) {
