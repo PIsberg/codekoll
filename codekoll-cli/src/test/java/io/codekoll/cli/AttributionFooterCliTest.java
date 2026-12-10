@@ -225,7 +225,11 @@ class AttributionFooterCliTest {
 
     Run run = run("--format", "json");
 
-    assertEquals("[]", run.report().replaceAll("\\s", ""), run.report());
+    String flat = run.report().replaceAll("\\s", "");
+    assertTrue(flat.endsWith("\"findings\":[]}"), run.report());
+    // CLI-SPEC 7.4: the run's facts are in the report, as data rather than as the footer's prose.
+    assertTrue(flat.contains("\"run\":{\"codekollVersion\":"), run.report());
+    assertTrue(flat.contains("\"resolveMode\":\"discover\"") && flat.contains("\"discoveredFiles\":"), run.report());
     assertTrue(run.stderr().contains("could not be type-checked"), run.stderr());
   }
 

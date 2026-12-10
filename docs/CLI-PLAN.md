@@ -282,8 +282,8 @@ The milestone that decides whether type-aware rules actually work on someone els
       feature** — this is the one place in the workstream where a bug executes attacker-controlled
       code. **Done in #125, tests first** (`BuildResolutionCliTest`, 19 of 23 red before the
       implementation; the 4 green ones asserted that no process starts, which already held).
-      **Except** the JSON output metadata: SARIF carries the mode, commands and outcome in its
-      invocation since #203 (§7.3); JSON has no `run` object yet (§7.4).
+      The output metadata followed in #203: SARIF carries the mode, commands and outcome in its
+      invocation (§7.3), and JSON in its `run` object (§7.4).
 - [x] Classpath cache under the user cache dir; `--no-cache`, `--refresh-cache`. **Done in
       #201, tests first** (`BuildResolutionCliTest`: hit, miss on a touched pom, on a pom in a
       module named `target`, on a convention plugin, on a purged jar; refresh, bypass, no prompt
@@ -367,7 +367,8 @@ baselined finding and running `--update-baseline` shrinks the file.
 - [ ] **SARIF completeness** (§7.3): `uriBaseId`/`originalUriBaseIds`, `automationDetails.id`,
       `invocation` metadata, `helpUri` per rule; validated against the SARIF 2.1.0 schema in CI.
       (`invocation` done in #203; the rest open.)
-- [ ] **JSON format declared stable** with `schemaVersion`, `run` and `summary` objects (§7.4).
+- [x] **JSON format declared stable** with `schemaVersion`, `run` and `summary` objects (§7.4).
+      **Done in #203**; the per-finding baseline id waits for baselines (§8).
 - [ ] Secret redaction for `CK-HARDCODED-SECRET` snippets in machine-readable output (§14).
 - [ ] **Docs**: a new "Run codekoll on your repository" section in README.md (install, first run,
       what to do about attribution warnings, CI snippet, baseline adoption walkthrough);

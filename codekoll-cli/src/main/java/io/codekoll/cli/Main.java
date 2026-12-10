@@ -579,13 +579,13 @@ public final class Main implements Callable<Integer> {
       AnalysisResult result) {
     PathRenderer renderer = pathRenderer(workspace, settings);
     return switch (settings.string("report.format", format, "console")) {
-      case "json" -> new JsonReporter(renderer);
+      case "json" -> new JsonReporter(renderer, rules, runMetadata(workspace, result));
       case "sarif" -> new SarifReporter(renderer, rules, runMetadata(workspace, result));
       default -> new ConsoleReporter(renderer);
     };
   }
 
-  /** What this run did, for the SARIF invocation (CLI-SPEC §7.3). */
+  /** What this run did, for the SARIF invocation (CLI-SPEC §7.3) and the JSON {@code run} (§7.4). */
   private RunMetadata runMetadata(Workspace workspace, AnalysisResult result) {
     Attribution attribution = result.attribution();
     return new RunMetadata(version(), resolveModeName, workspace.units().size(),

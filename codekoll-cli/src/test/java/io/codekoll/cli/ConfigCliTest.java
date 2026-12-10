@@ -152,7 +152,7 @@ class ConfigCliTest {
     Run run = run();
 
     assertEquals(0, run.exitCode(), run.output());
-    assertTrue(run.output().startsWith("["), run.output());
+    assertTrue(run.output().startsWith("{"), run.output());
   }
 
   @Test
@@ -162,7 +162,7 @@ class ConfigCliTest {
         format = "json"
         """);
 
-    assertFalse(run("--format", "console").output().startsWith("["));
+    assertFalse(run("--format", "console").output().startsWith("{"));
   }
 
   @Test
