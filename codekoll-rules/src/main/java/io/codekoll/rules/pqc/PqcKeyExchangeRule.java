@@ -243,7 +243,8 @@ public final class PqcKeyExchangeRule extends AbstractRule {
               return null;
             }
             if (PqcSites.isSshdValues(request.tree())) {
-              return PqcGuidance.sshdValuesOrder(ahead, named.written());
+              return PqcGuidance.sshdValuesOrder(PqcSites.sshdAllConstantsLabel(request.tree()), ahead,
+                  named.written());
             }
             return sshd ? PqcGuidance.sshdKexListOrder(ahead, named.written(), configured)
                 : PqcGuidance.jschKexOrder(ahead, named.written());

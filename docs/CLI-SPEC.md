@@ -238,8 +238,8 @@ codekoll must not do it by surprise. Therefore:
 - The chosen mode, the commands run, and their outcome appear in `--verbose` output and in the
   JSON/SARIF run metadata (§7.3).
 
-**Implemented (#125)**; the SARIF run metadata since #203 (§7.3), the JSON `run` object not yet
-(§7.4). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
+**Implemented (#125)**; the SARIF run metadata and the JSON `run` object since #203 (§7.3,
+§7.4). A remembered yes is stored in `${XDG_CACHE_HOME:-~/.cache}/codekoll/build-approvals.txt`,
 stored as one SHA-256 (digests only, no path text) over the build directory's real path, the
 executable, and a fingerprint of every regular file in the repository outside `.git`. Narrower
 sets were each bypassable (a Gradle script applying a file from `build/`, an included build's
@@ -370,8 +370,8 @@ repo root, build system and unit count under `--verbose`, and the §6 attributio
   (`attributedFiles`, `discoveredFiles`, `percent`, rounded down as in the footer) and
   `buildCommands` (the command lines run, with the executable by file name and the temp directory
   as `<tmp>`; a build served from the classpath cache ran nothing). The driver also carries
-  `version`, from the jar manifest's `Implementation-Version` (`dev` when run from classes). Not yet: the JSON `run` object of §7.4, which turns the
-  JSON output from an array into an object and so changes its shape for every consumer.
+  `version`, from the jar manifest's `Implementation-Version` (`dev` when run from classes). The JSON report's `run` object
+  carries the same facts under the same names (§7.4).
 - `partialFingerprints.codekollBaselineId/v1` = the baseline identity of §8, so GitHub can track
   a finding across line-number churn.
 - Rule metadata (`description`, `explanation`, `fix`) already flows from the `Rule` SPI; add
@@ -382,6 +382,23 @@ repo root, build system and unit count under `--verbose`, and the §6 attributio
 Adds a top-level `run` object mirroring the SARIF `invocation` data above, and a `summary` object
 (counts by severity, by pack, attribution). Findings keep their existing shape plus the baseline
 id. The JSON format is declared **stable** at this point and gets a `schemaVersion` field.
+
+**Implemented (#203)**, except the baseline id, since baselines (§8) do not exist yet. The report
+is one object whose keys are always present, in this order:
+
+- `schemaVersion`: `1`. Raised for any change a consumer of an earlier version could trip over.
+- `run`: `codekollVersion`, `resolveMode`, `unitCount`, `attribution` (`attributedFiles`,
+  `discoveredFiles`, `percent`), `buildCommands`, `executionSuccessful` and `notifications`.
+  These are the SARIF invocation's facts under the same names, with the notifications as plain
+  strings. It is `null` only when a library caller gives the reporter no run.
+- `summary`: `findings` (the count), `bySeverity` (`ERROR`, `WARNING`, `INFO`, zero included)
+  and `byPack` (packs with findings, sorted by id; a rule the run did not load counts as
+  `unknown`). Attribution is in `run` rather than repeated here.
+- `findings`: the earlier array, one object per finding, with `rule`, `severity`, `file`,
+  `line`, `column`, `message` and `snippet`.
+
+This changed the output from a bare array to an object. That was done while the project was
+unreleased (0.1.0-SNAPSHOT), so no published version ever emitted the array to break.
 
 ---
 

@@ -140,7 +140,9 @@ class DeadCodeCliTest {
   void jsonShowsEveryRuleWithFile() throws IOException { // 010 FR-005 FR-006 US3-scenario-1
     Run run = run("--format", "json");
 
-    assertTrue(run.output().startsWith("["), run.output());
+    assertTrue(run.output().startsWith("{"), run.output());
+    // The summary counts by pack, which needs the loaded rules (CLI-SPEC 7.4).
+    assertTrue(run.output().replaceAll("\\s", "").contains("\"byPack\":{\"dead-code\":"), run.output());
     assertAllRulesAndFiles(run.output());
   }
 

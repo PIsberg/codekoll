@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.codekoll.api.Finding;
 import io.codekoll.engine.testing.RuleTestHarness;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -24,6 +25,7 @@ class PqcSshdValuesTest {
   private static final String SOURCE = """
       package org.apache.sshd.common.kex;
       import java.util.ArrayList;
+      import java.util.Arrays;
       import java.util.Collection;
       import java.util.EnumSet;
       import java.util.List;
@@ -38,7 +40,10 @@ class PqcSshdValuesTest {
           static <T, R> List<R> setUpTransformedFactories(boolean ignore, Collection<? extends T> preferred,
               Function<? super T, ? extends R> xform) { return null; }
         }
-        static final class Other { static final Set<Object> VALUES = Set.of(); }
+        static final class Other {
+          static final Set<Object> VALUES = Set.of();
+          enum Kind { dhg1, mlkem768x25519 }
+        }
         void transformed() {
           NamedFactory.setUpTransformedFactories(false, BuiltinDHFactories.VALUES, f -> f); // kex
         }
@@ -55,6 +60,22 @@ class PqcSshdValuesTest {
         void otherOwner() {
           new ArrayList<>(Other.VALUES);
         }
+        void valuesArray() {
+          NamedFactory.setUpTransformedFactories(false, Arrays.asList(BuiltinDHFactories.values()), f -> f); // kex
+        }
+        void allOf() {
+          List<BuiltinDHFactories> kex = new ArrayList<>(EnumSet.allOf(BuiltinDHFactories.class)); // kex
+        }
+        void readOnly(BuiltinDHFactories f) {
+          for (BuiltinDHFactories each : BuiltinDHFactories.values()) {
+            System.out.println(each);
+          }
+          Arrays.stream(BuiltinDHFactories.values()).filter(e -> e.name().startsWith("mlkem")).toList();
+          Arrays.asList(BuiltinDHFactories.values()).contains(f);
+          EnumSet.allOf(BuiltinDHFactories.class).size();
+          System.out.println(BuiltinDHFactories.values().length);
+          EnumSet.allOf(Other.Kind.class);
+        }
       }
       """;
 
@@ -70,6 +91,17 @@ class PqcSshdValuesTest {
     assertTrue(message.startsWith("BuiltinDHFactories.VALUES lists every key exchange in declaration order, "
         + "so dhg1, dhg14, ecdhp256, curve25519 come before the post-quantum key exchange mlkem768x25519")
         && message.contains("DEFAULT_KEX_PREFERENCE") && !message.contains("JSch"), message);
+  }
+
+  /** values() and EnumSet.allOf build the same list in the same order, so the advice names what was written. */
+  @Test
+  void valuesAndAllOfNameThemselves() {
+    List<String> messages = RuleTestHarness.run(new PqcKeyExchangeRule(), "org.apache.sshd.common.kex.T1", SOURCE)
+        .findings().stream().map(Finding::message).toList();
+    assertTrue(messages.get(2).startsWith("BuiltinDHFactories.values() lists every key exchange in declaration order"),
+        messages.get(2));
+    assertTrue(messages.get(3).startsWith("EnumSet.allOf(BuiltinDHFactories.class) lists every key exchange"),
+        messages.get(3));
   }
 
   @Test

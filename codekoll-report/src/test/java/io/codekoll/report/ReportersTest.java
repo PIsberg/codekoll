@@ -39,13 +39,62 @@ class ReportersTest {
     assertTrue(render(new ConsoleReporter(), List.of()).contains("No findings"));
   }
 
+  private static final Finding WARNING = new Finding(
+      new RuleId("CK-UNKNOWN-TO-THIS-RUN"), Severity.WARNING, Path.of("src/Bar.java"),
+      7, 3, "a \"quoted\" message\nover two lines", "x\ty" + (char) 1);
+
+  /**
+   * CLI-SPEC 7.4: an object with a schema version, the run (as SARIF's invocation), a summary and
+   * the findings in their existing shape. Findings of a rule the run did not load count under the
+   * pack {@code unknown}.
+   */
   @Test
-  void jsonIsWellFormedArray() {
-    String out = render(new JsonReporter(), List.of(SAMPLE)).trim();
-    assertTrue(out.startsWith("["), "starts with array");
-    assertTrue(out.endsWith("]"), "ends with array");
-    assertTrue(out.contains("\"rule\":\"CK-REF-EQUALITY\""), "rule field");
-    assertTrue(out.contains("\"line\":42"), "line field");
+  void jsonIsAnObjectWithSchemaVersionRunSummaryAndFindings() {
+    RunMetadata run = new RunMetadata("0.1.0", "build", 3, 9, 10, 90,
+        List.of("mvn -q dependency:build-classpath"), List.of("resolve: Maven in /r failed (exit 1)"));
+    String out = render(new JsonReporter(PathRenderer.absolute(), List.of(new SampleRule()), run),
+        List.of(SAMPLE, WARNING));
+    JsonSyntax.check(out);
+    String flat = out.replaceAll("\\s+", "");
+    assertTrue(flat.startsWith("{\"schemaVersion\":1,\"run\":{"), out);
+    assertTrue(flat.contains("\"run\":{\"codekollVersion\":\"0.1.0\",\"resolveMode\":\"build\",\"unitCount\":3,"
+        + "\"attribution\":{\"attributedFiles\":9,\"discoveredFiles\":10,\"percent\":90},"
+        + "\"buildCommands\":[\"mvn-qdependency:build-classpath\"],\"executionSuccessful\":true,"
+        + "\"notifications\":[\"resolve:Mavenin/rfailed(exit1)\"]}"), out);
+    assertTrue(flat.contains("\"summary\":{\"findings\":2,\"bySeverity\":{\"ERROR\":1,\"WARNING\":1,\"INFO\":0},"
+        + "\"byPack\":{\"correctness\":1,\"unknown\":1}}"), out);
+    assertTrue(out.contains("{\"rule\":\"CK-REF-EQUALITY\",\"severity\":\"ERROR\",\"file\":\"src"), out);
+    assertTrue(out.contains("\"line\":42,\"column\":16,"), out);
+    // A control character is one JSON escape, not an escaped backslash followed by its digits.
+    assertTrue(out.contains("\"snippet\":\"x\\ty\\u0001\""), out);
+  }
+
+  /** Without run metadata the keys stay the same: {@code run} is null, so a consumer never branches on shape. */
+  @Test
+  void jsonWithoutRunMetadataKeepsItsShape() {
+    String out = render(new JsonReporter(), List.of(SAMPLE));
+    JsonSyntax.check(out);
+    String flat = out.replaceAll("\\s+", "");
+    assertTrue(flat.startsWith("{\"schemaVersion\":1,\"run\":null,\"summary\":{\"findings\":1,"), out);
+    assertTrue(flat.contains("\"byPack\":{\"unknown\":1}"), out);
+  }
+
+  @Test
+  void jsonOfNoFindingsIsWellFormed() {
+    String out = render(new JsonReporter(), List.of());
+    JsonSyntax.check(out);
+    assertTrue(out.replaceAll("\\s+", "").endsWith("\"byPack\":{}},\"findings\":[]}"), out);
+  }
+
+  /** The syntax check itself rejects what a broken writer would produce, so the tests above can fail. */
+  @Test
+  void theSyntaxCheckRejectsBrokenJson() {
+    for (String broken : List.of("{\"a\":1,}", "[1 2]", "{\"a\":\"x\ny\"}", "{\"a\":01}",
+        "[\"\\q\"]", "{}x")) {
+      org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> JsonSyntax.check(broken),
+          broken);
+    }
+    JsonSyntax.check("{\"a\":[1,-2,true,false,null,\"\\u00e9\\n\"],\"b\":{}}");
   }
 
   @Test
